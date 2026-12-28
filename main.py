@@ -70,7 +70,7 @@ def run(db,drive,phone,mode,day):
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
-    print('V2.12 | Iniciando sessão do PhoneGrid.')
+    print('V2.13 | Iniciando sessão do PhoneGrid.')
     with phone.session():
         if reuse:
             uri=phone.reuse(name,f['md5Checksum'])

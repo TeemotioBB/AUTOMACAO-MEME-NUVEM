@@ -1,4 +1,4 @@
-# Meme Piloto 2.12 • Railway + PhoneGrid • 19h de Brasília
+# Meme Piloto 2.13 • Railway + PhoneGrid • 19h de Brasília
 
 Esta versão experimental usa o Android do PhoneGrid e uma conta pessoal já conectada. A IA é opcional, vem desligada e só pode ser usada na prévia. O piloto funciona sem a API da Meta. O computador só participa da configuração inicial. O Instagram pode restringir automações não autorizadas. Verifique os termos antes do uso. O caminho pelo player ainda precisa ser validado no seu aparelho. O adaptador depende dos botões e das permissões do app e pode precisar de ajustes.
 
@@ -45,7 +45,7 @@ Para testar a cópia que já está em Download, atualize o serviço em `MODO=pau
 
 ```dotenv
 MODO=galeria
-TESTE_ID=galeria-v212-01
+TESTE_ID=galeria-v213-01
 REUSAR_MP4=meme_b180403edc7ac960.mp4
 CAPA=NAO
 AUTORIZAR=NAO
@@ -54,7 +54,7 @@ LIMPAR=NAO
 
 Execute uma vez. O primeiro MP4 disponível no Drive deve continuar sendo o mesmo. Se a cópia estiver ausente ou diferente, o teste para sem reenviar o vídeo. Em `galeria`, o piloto não abre o Instagram. Ao terminar, volte a `MODO=pausa`. Se faltar `Desligamento confirmado`, confira o painel do PhoneGrid imediatamente.
 
-### Como interpretar o teste da V2.12
+### Como interpretar o teste da V2.13
 
 Na reutilização, o piloto solicita a indexação individual antes de consultar a coleção. Se o Android retornar `DeadObjectException`, a conexão com o serviço foi interrompida. O piloto espera três segundos e tenta recuperar o acesso uma vez. Se a leitura de um endereço conhecido foi interrompida, ele tenta ler o mesmo endereço de novo. Cada endereço aceito precisa devolver conteúdo com o mesmo MD5 do arquivo no Drive.
 
@@ -70,11 +70,11 @@ Se as quedas persistirem, informe ao suporte que o comando `content query` execu
 
 ### Prévia depois de confirmar o MP4 por Documentos
 
-Para atualizar da V2.11, preserve o volume e as credenciais. Use `MODO=pausa` e substitua `instagram.py` e `main.py` juntos. A atualização também inclui os testes do menu e os guias. Se já conferiu o MP4 por Documentos, não precisa repetir o teste da galeria. Depois do deploy, deixe o telefone desligado e aplique as variáveis a seguir. Use o nome exato do MP4 que já foi conferido no aparelho e um identificador de teste inédito.
+Para atualizar da V2.12, preserve o volume e as credenciais. Use `MODO=pausa` e substitua `instagram.py` e `main.py` juntos. A atualização também inclui os testes do menu e os guias. Se já conferiu o MP4 por Documentos, não precisa repetir o teste da galeria. Depois do deploy, deixe o telefone desligado e aplique as variáveis a seguir. Use o nome exato do MP4 que já foi conferido no aparelho e um identificador de teste inédito.
 
 ```dotenv
 MODO=previa
-TESTE_ID=previa-v212-01
+TESTE_ID=previa-v213-01
 REUSAR_MP4=meme_b180403edc7ac960.mp4
 DOCUMENTOS_DIRETO=SIM
 VIA_PLAYER=SIM
@@ -118,9 +118,15 @@ Com o player, as capturas do menu, após o toque central, do perfil, do editor, 
 
 ### Quando o atalho do player não exibe o nome do destino
 
-No seletor [ActivityChooserView do Android](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/widget/ActivityChooserView.java), o destino que aparece como atalho pode ficar fora da lista comum mesmo depois de “Ver tudo”. A V2.12 verifica essa possibilidade na prévia quando encontra Feed e Stories sem Reels, um atalho sem identificação específica e uma lista nativa completa.
+No seletor [ActivityChooserView do Android](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/widget/ActivityChooserView.java), o destino que aparece como atalho pode ficar fora da lista comum mesmo depois de “Ver tudo”. O piloto verifica essa possibilidade na prévia quando encontra Feed e Stories sem Reels, um atalho sem identificação específica e uma lista nativa completa.
 
-O piloto fecha o menu e confere se o botão continuou no mesmo lugar. Se o Android aceitar o cancelamento do gesto, tenta manter o botão pressionado para mostrar a lista que inclui o favorito. Cancela o gesto sem selecionar uma preferência. Para confirmar o atalho, exige que Reels apareça uma única vez no início e que os dois primeiros itens da lista anterior venham logo depois, na mesma ordem. Volta ao player e verifica o botão novamente antes de tocá-lo. Se faltar uma confirmação, a prévia para. Essas leituras adicionais podem consumir mais tempo do PhoneGrid. A IA não participa dessa verificação.
+Na V2.12, a mensagem “O atalho do player mudou” podia aparecer mesmo se o Android tivesse acabado de identificar o botão como Reels. A V2.13 usa o resultado da nova leitura ao fechar o menu.
+
+- Se o botão padrão estiver ativo, clicável e explicitamente identificado como Reels, o piloto usa a posição atual desse botão. O log registra “Reels identificado ao voltar ao player”.
+- Se o destino continuar sem nome, o piloto confere se o botão continua no mesmo lugar. Em aparelhos que aceitam o cancelamento do gesto, tenta manter o botão pressionado para mostrar a lista que inclui o favorito. Cancela o gesto sem selecionar uma preferência. Reels deve aparecer uma única vez no início, seguido pelos dois primeiros itens da lista anterior, na mesma ordem. Ao voltar ao player, o piloto confere o botão de novo.
+- Se encontrar outro destino, um atalho ausente ou desativado, ou uma identificação ambígua, o piloto interrompe a prévia. Não usa a posição antiga para tentar adivinhar o destino.
+
+A IA não participa dessa verificação. As leituras podem consumir tempo do PhoneGrid. A versão foi testada localmente com telas simuladas. Para conferir o caso do menu de quatro e sete títulos sem ligar o celular, execute `python3 -m unittest -v test_menu.MenuTests.test_reels_label_appears_after_closing_expanded_menu` com o projeto completo e Python 3.12.
 
 ### Quando o player interromper a prévia
 
@@ -135,6 +141,7 @@ O log `Player | elementos` resume a estrutura da janela. As linhas `Menu | etapa
 | `erro ao reproduzir` ou `Janela de aviso` | Pare os testes automáticos e tente abrir manualmente o mesmo MP4 em Downloads. Se também falhar, verifique se o original do Drive toca e confira o formato do arquivo antes de outra tentativa. |
 | `Ver tudo acionado` | Confira na linha seguinte se apareceu Reels no menu ampliado. |
 | `Menu sem destino Reels confirmado` | Guarde as linhas de Player, Menu, Tela e o erro final. Não envie o XML ou uma lista de contatos. |
+| `Reels identificado ao voltar ao player` | O Android informou o destino do atalho na nova leitura. Aguarde o reconhecimento do editor. |
 | `atalho Reels confirmado pelas duas listas` | A identificação do atalho passou. Ainda é preciso confirmar o editor do Instagram. |
 | `Nenhum atalho Reels ou menu` | A segunda leitura não identificou os controles. Guarde as linhas `Player`, `Tela` e o erro final. Não compartilhe credenciais ou o XML da tela. |
 

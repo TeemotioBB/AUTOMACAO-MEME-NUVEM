@@ -23,9 +23,23 @@ def chooser(*names,scroll=False,heading='Selecione um app'):
     return player(group.replace('/>',f' scrollable="{str(scroll).lower()}">'+''.join(items)+'</node>'))
 
 
-UNNAMED=player(node('','android:id/default_activity_button',bounds='[284,40][316,72]')
-               .replace('enabled="true"','enabled="true" clickable="true" long-clickable="true"'),
-               node('','android:id/expand_activities_button',bounds='[232,40][276,72]'))
+def player_with_toolbar(description='',full=False):
+    favorite=node('','android:id/default_activity_button','android.widget.FrameLayout','[284,40][316,72]')
+    favorite=favorite.replace('enabled="true"',f'enabled="true" content-desc="{description}" clickable="true" long-clickable="true"')
+    expand=node('','android:id/expand_activities_button','android.widget.FrameLayout','[232,40][276,72]')
+    expand=expand.replace('enabled="true"','enabled="true" clickable="true"')
+    if not full: return player(favorite,expand)
+    # Simule as contagens do log sem depender de uma captura do aparelho.
+    extra=[node('','movie_view_root','android.widget.RelativeLayout','[0,0][320,740]'),
+           node('','surface_view','android.widget.VideoView','[0,40][320,740]')]
+    extra+=[node('','','android.widget.FrameLayout')]*13
+    extra+=[node('','','android.widget.ImageView').replace('enabled="true"','enabled="true" clickable="true"')]*2
+    extra+=[node('','','android.widget.ImageView')]*3
+    return player(favorite,expand,*extra)
+
+
+UNNAMED=player_with_toolbar()
+NAMED=player_with_toolbar('Compartilhar com Reels')
 COLLAPSED=chooser('App privado','Drive','Atalho privado','Ver tudo')
 MISSING=chooser('App privado','Drive','Atalho privado','Messages','Feed','Stories')
 PREFERENCE=chooser('Reels','App privado','Drive','Ver tudo')
@@ -78,6 +92,57 @@ class MenuTests(unittest.TestCase):
                                            'inspeção',BACK,FAVORITE,NEXT_TAP])
         self.assertIn('confirmado pelas duas listas',self.log.getvalue())
         self.assertNotIn('privado',self.log.getvalue())
+        self.api.assert_not_called()
+
+    def test_reels_label_appears_after_closing_expanded_menu(self):
+        apps=['Bluetooth','Mensagens','Quick Share']
+        self.drive.videos.return_value[0]['description']=''
+        caption=summary('M37338ba501')
+        self.screens.extend([downloads.LIST,player_with_toolbar(full=True),chooser(*apps,'Ver tudo'),
+                             chooser(*apps,'Drive','Messages','Feed','Stories'),player_with_toolbar('Compartilhar com Reels',full=True),
+                             EDITOR,summary(HINT),caption,COVER,PICKER,COVER,caption])
+        self.preview()
+        self.assertEqual(self.actions[:7],[PROFILE_TAP,downloads.FILE_TAP,MENU,'input tap 240 242',
+                                          BACK,FAVORITE,NEXT_TAP])
+        self.assertEqual(self.actions.count(FAVORITE),1)
+        self.assertNotIn('inspeção',self.actions)
+        self.assertIn('Reels identificado ao voltar',self.log.getvalue())
+        self.assertEqual(self.log.getvalue().count('elementos 22 | áreas de vídeo 1 | surface_view 1 | '
+                                                  'raiz do filme 1 | caixas 22 | layouts 16 | clicáveis 4'),2)
+        self.assertIn('títulos 7 | Ver tudo 0 | Reels 0 | Feed 1 | Stories 1',self.log.getvalue())
+        self.assertIn("input text 'M37338ba501'",self.actions)
+        self.assertIn('input tap 52 191',self.actions)
+        self.api.assert_not_called()
+
+    def test_reels_label_appears_when_leaving_preference_list(self):
+        self.screens=[UNNAMED,MISSING,UNNAMED,PREFERENCE,NAMED]
+        self.open_menu()
+        self.assertEqual(self.actions,[MENU,BACK,'inspeção',BACK,FAVORITE])
+
+    def test_return_to_player_does_not_use_old_coordinates(self):
+        moved=NAMED.replace(b'[284,40][316,72]',b'[288,50][320,82]')
+        self.screens=[UNNAMED,MISSING,moved]
+        self.open_menu()
+        self.assertEqual(self.actions,[MENU,BACK,'input tap 304 66'])
+
+    def test_no_guess_when_the_native_button_disappears_or_is_disabled(self):
+        for screen in (player(node('Reels'),node('','android:id/expand_activities_button')),
+                       NAMED.replace(b'enabled="true"',b'enabled="false"',1),
+                       NAMED.replace(b'clickable="true"',b'clickable="false"',1),
+                       NAMED.replace(b'[284,40][316,72]',b'[0,0][0,0]')):
+            with self.subTest(screen=screen):
+                self.actions=[]
+                self.screens=[UNNAMED,MISSING,screen]
+                with self.assertRaisesRegex(RuntimeError,'Atalho padrão'):
+                    self.open_menu()
+                self.assertEqual(self.actions,[MENU,BACK])
+
+    def test_different_destination_after_menu_is_not_reels(self):
+        self.screens.extend([downloads.LIST,UNNAMED,MISSING,NAMED.replace(b'Reels',b'Messages')])
+        with self.assertRaisesRegex(RuntimeError,'atalho do player mudou'):
+            self.preview()
+        self.assertEqual(self.actions,[PROFILE_TAP,downloads.FILE_TAP,MENU,BACK])
+        self.assertIn('Desligamento confirmado',self.log.getvalue())
         self.api.assert_not_called()
 
     def test_cannot_assume_unnamed_favorite_is_reels(self):

@@ -624,13 +624,28 @@ class Instagram:
             self.shell('input keyevent KEYCODE_BACK')
             controls=self.screen('retorno ao player',player=True)
             check_player_controls(controls)
-            _,current=player_shortcut(controls)
+            native=[n for n in controls if n.get('resource-id')=='android:id/default_activity_button']
+            check(len(native)==1,'Atalho padrão ausente ou duplicado ao voltar. Nenhum destino escolhido.')
+            check(native[0].get('enabled')=='true' and bounds(native[0]),
+                  'Atalho padrão desativado ou sem posição ao voltar. Nenhum destino escolhido.')
+            # Ao abrir o menu, o Android pode preencher a descrição antes vazia.
+            # Um destino explícito é avaliado na tela atual, sem usar o ponto antigo.
+            named,current=player_shortcut(controls)
+            if named is not None:
+                check(named is native[0] and named.get('clickable')=='true',
+                      'Atalho padrão de Reels sem toque confirmado. Nenhum destino escolhido.')
+                print('Player | Reels identificado ao voltar ao player.',flush=True)
+                return named,True
+            check(current is not None,'O atalho do player mudou para outro destino. Nenhum destino escolhido.')
             check(same_shortcut(current) and len(find(controls,[],['expand_activities_button']))==1,
-                  'O atalho do player mudou. Nenhum destino escolhido.')
-            return current
+                  'Atalho sem nome ou menu mudou de posição ou estado. Nenhum destino escolhido.')
+            return current,False
         check(same_shortcut(button),'Atalho sem identificação segura. Nenhum destino escolhido.')
         print('Menu | conferindo se o atalho do player aponta para Reels.',flush=True)
-        current=back_to_player()
+        current,identified=back_to_player()
+        if identified:
+            self.tap(current)
+            return
         check(self.shell(inspect_shortcut_command(current))=='MPInspected',
               'Android sem confirmação da inspeção do atalho. Nenhum destino escolhido.')
         inspection=self.screen('identificação do atalho',player=True,allow_resolver=True)
@@ -642,8 +657,10 @@ class Instagram:
               and [share_labels(n) for n in rows[1:3]]==prefix,
               'Não foi possível confirmar Reels como atalho. Nenhum destino escolhido.')
         # Saia sem selecionar nenhuma linha no menu de preferência.
-        self.tap(back_to_player())
-        print('Player | atalho Reels confirmado pelas duas listas.',flush=True)
+        current,identified=back_to_player()
+        self.tap(current)
+        if not identified:
+            print('Player | atalho Reels confirmado pelas duas listas.',flush=True)
 
     def _via_player(self,uri):
         check(os.getenv('MODO')=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
