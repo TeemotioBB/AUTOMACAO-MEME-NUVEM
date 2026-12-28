@@ -6,6 +6,17 @@ from urllib.error import HTTPError
 from services import Drive,Phone,env,check
 from instagram import Instagram
 
+def reserve(db,mode):
+    if mode not in ('galeria','previa'): return True
+    key=env('TESTE_ID')
+    check(re.fullmatch('[a-zA-Z0-9_-]{1,50}',key),'Confira TESTE_ID')
+    db.execute('CREATE TABLE IF NOT EXISTS testes(id TEXT PRIMARY KEY,modo TEXT,criado TEXT DEFAULT CURRENT_TIMESTAMP)')
+    if not db.execute('INSERT OR IGNORE INTO testes(id,modo) VALUES (?,?)',(key,mode)).rowcount:
+        print('Teste já utilizado. Nenhum novo acionamento.')
+        return False
+    print('Teste reservado para uma única tentativa.')
+    return True
+
 def run(db,drive,phone,mode,day):
     db.execute('CREATE TABLE IF NOT EXISTS fila(dia TEXT PRIMARY KEY,arquivo TEXT UNIQUE,md5 TEXT UNIQUE,ref TEXT,estado TEXT)')
     if db.execute("SELECT 1 FROM fila WHERE dia=? OR estado IN ('preparando','incerto')",(day,)).fetchone():
@@ -31,6 +42,8 @@ def run(db,drive,phone,mode,day):
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
+    phone.stage(video,name)
+    if cover: phone.stage(cover,name.replace('.mp4','.png'))
     with phone.session():
         uri=phone.transfer(video,name,f['md5Checksum'])
         cover_name=None
@@ -71,6 +84,8 @@ def main():
     day=slot(now)
     for flag in ('CAPA','LIMPAR'):
         check(os.getenv(flag,'NAO') in ('SIM','NAO'),'Confira '+flag)
+    if mode in ('galeria','previa','publicar'):
+        check(os.path.ismount('/data') and os.path.isdir('/data'),'Monte o volume persistente em /data antes do teste')
     if mode=='publicar':
         if not day: print('Fora do horário'); return
         if os.getenv('LIMPAR')=='SIM':
@@ -81,12 +96,17 @@ def main():
     with open(path+'/fila.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         db=sqlite3.connect(path+'/fila.db',isolation_level=None)
-        try: run(db,Drive(),Phone(),mode,day or now.date().isoformat())
+        try:
+            if reserve(db,mode): run(db,Drive(),Phone(),mode,day or now.date().isoformat())
         finally: db.close()
+
+def stop():
+    # Uma falha de teste já ficou registrada. Evita retentativa por código de saída.
+    sys.exit(0 if os.getenv('MODO') in ('galeria','previa') else 1)
 
 if __name__=='__main__':
     try: main()
     except HTTPError as e:
-        print('Falha HTTP',e.code,'em',e.url.split('/')[2]); sys.exit(1)
+        print('Falha HTTP',e.code,'em',e.url.split('/')[2]); stop()
     except Exception as e:
-        print('Interrompido.',str(e) if type(e)==RuntimeError else type(e).__name__,'Confira a fila e o desligamento.'); sys.exit(1)
+        print('Interrompido.',str(e) if type(e)==RuntimeError else type(e).__name__,'Confira a fila e o desligamento.'); stop()

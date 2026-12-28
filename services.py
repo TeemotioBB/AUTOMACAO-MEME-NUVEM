@@ -1,7 +1,7 @@
-import os, json, re, time, hashlib, secrets, threading
+import os, json, re, time, hashlib
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 
 def env(key):
@@ -65,45 +65,6 @@ class Drive:
             return
         raise RuntimeError('Falta PUBLICADOS_ID')
 
-@contextmanager
-def bridge(video,name):
-    # URL aleatória disponível só durante a transferência. Nenhum índice, log ou token do Drive.
-    path='/'+secrets.token_urlsafe(32)+'/'+name
-    host=env('RAILWAY_PUBLIC_DOMAIN')
-    check(re.fullmatch('[a-zA-Z0-9.-]+',host),'Domínio inválido')
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self,*args): pass
-        def do_HEAD(self): self.do_GET()
-        def do_GET(self):
-            if self.path!=path: return self.send_error(404)
-            self.send_response(200)
-            self.send_header('Content-Type','image/png' if name.endswith('.png') else 'video/mp4')
-            self.send_header('Content-Length',str(len(video)))
-            self.send_header('Cache-Control','no-store')
-            self.end_headers()
-            if name!='teste.mp4': print('Acesso à URL temporária',self.command)
-            if self.command=='GET': self.wfile.write(video)
-    with ThreadingHTTPServer(('',int(os.getenv('PORT','8080'))),Handler) as server:
-        threading.Thread(target=server.serve_forever,daemon=True).start()
-        try: yield 'https://'+host+path
-        finally: server.shutdown()
-
-def probe():
-    # Verifica a rota com bytes aleatórios antes de gastar minutos de Android.
-    sample=secrets.token_bytes(32)
-    with bridge(sample,'teste.mp4') as url:
-        for i in range(3):
-            detail='conteúdo divergente'
-            try:
-                with urlopen(url,timeout=7) as reply:
-                    if reply.read(33)==sample:
-                        print('Domínio Railway acessível. Teste de download OK.')
-                        return
-            except OSError as e:
-                detail='HTTP '+str(getattr(e,'code','indisponível'))
-            if i<2: time.sleep(2)
-        raise RuntimeError('Teste do domínio falhou ('+detail+'). Confira domínio e porta 8080. Celular não iniciado.')
-
 def failure(op,r,values):
     msg=str(r.get('msg') or r.get('message') or 'sem mensagem')
     for secret in list(values.values())+[os.getenv(k) for k in ('PG_ID','PG_KEY','PHONE_ID','GOOGLE_REFRESH','GOOGLE_SECRET')]:
@@ -130,7 +91,6 @@ class Phone:
     def session(self):
         info=self.call('info')
         check(str(info.get('envStatus'))=='2','Celular ocupado ou estado desconhecido. Esperado envStatus 2')
-        if os.getenv('MODO') in ('galeria','previa','publicar'): probe()
         try:
             self.call('powerOn')
             for _ in range(20):
@@ -159,6 +119,22 @@ class Phone:
                     break
             except Exception: pass
         else: print('ATENÇÃO desligamento não confirmado. Confira agora no PhoneGrid.')
+    def stage(self,video,name):
+        check(re.fullmatch(r'meme_[a-f0-9]{16}\.(mp4|png)',name),'Nome inválido')
+        print('Preparando arquivo temporário no PhoneGrid antes de ligar o aparelho.')
+        result=self.call('uploadUrl',fileName=name)
+        url=(result or {}).get('presignedUrl','')
+        parsed=urlsplit(url)
+        check(parsed.scheme=='https' and parsed.hostname and not parsed.username,'URL de envio ausente ou inválida')
+        kind='image/png' if name.endswith('.png') else 'video/mp4'
+        try:
+            with urlopen(Request(url,data=video,headers={'Content-Type':kind},method='PUT'),timeout=100) as response:
+                check(200<=response.status<300,'Falha no envio temporário')
+        except OSError as error:
+            raise RuntimeError('Falha no PUT temporário. HTTP '+str(getattr(error,'code','indisponível'))) from None
+        if not hasattr(self,'staged'): self.staged={}
+        self.staged[name]=url
+        print('Envio temporário concluído.',len(video),'bytes')
     def transfer(self,video,name,digest):
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.(mp4|png)',name),'Nome inválido')
         image=name.endswith('.png')
@@ -166,16 +142,16 @@ class Phone:
         base='content://media/external/'+('images' if image else 'video')+'/media'
         path='/sdcard'+folder+'/'+name
         if not image: self.path=path
-        with bridge(video,name) as url:
-            print('Enviando para /Download',len(video),'bytes')
-            result=self.call('uploadFile',id=str(self.id),url=url,uploadDest=folder)
-            if isinstance(result,dict):
-                check(str(result.get('status'))!='2','PhoneGrid informou falha de transferência (status 2)')
-            print('Solicitação aceita. Conferindo arquivo no Android.')
-            for _ in range(24):
-                time.sleep(4)
-                if self.shell('md5sum '+path+' 2>/dev/null || true').startswith(digest+' '): break
-            else: raise RuntimeError('Transferência sem confirmação no Android')
+        url=self.staged.pop(name)
+        print('Enviando para /Download',len(video),'bytes')
+        result=self.call('uploadFile',id=str(self.id),url=url,uploadDest=folder)
+        if isinstance(result,dict):
+            check(str(result.get('status'))!='2','PhoneGrid informou falha de transferência (status 2)')
+        print('Solicitação aceita. Conferindo arquivo no Android.')
+        for _ in range(24):
+            time.sleep(4)
+            if self.shell('md5sum '+path+' 2>/dev/null || true').startswith(digest+' '): break
+        else: raise RuntimeError('Transferência sem confirmação no Android')
         self.shell('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://'+path)
         for _ in range(8):
             time.sleep(2)
