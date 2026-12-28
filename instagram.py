@@ -1,10 +1,11 @@
 """Adaptador experimental para a interface Android em português ou inglês."""
 import base64, gzip, io, os, re, secrets, time, zlib
 import xml.etree.ElementTree as ET
-from services import check, is_video_document, ScreenAdvisor
+from services import check, is_video_document, ScreenAdvisor, DOCUMENT_BASE
 
 APP='com.instagram.android'
 PLAYER='com.android.gallery3d'
+FILES={'com.android.documentsui','com.google.android.documentsui'}
 # Filtre no aparelho. O nome de outras janelas não deve ir para os logs.
 PLAYER_FOCUS=(
     "focus=$(dumpsys window 2>/dev/null | grep -E '^[[:space:]]*mCurrentFocus='); "
@@ -117,6 +118,24 @@ PLAYER_LAYOUTS={'android.widget.FrameLayout','android.widget.LinearLayout','andr
 def player_id(n):
     return n.get('resource-id','').rsplit('/',1)[-1]
 
+def download_item(nodes,name):
+    """Exija um título completo em Downloads mesmo se a grade encurtar o nome na tela."""
+    check(not any(n.get('class')=='android.widget.EditText' or player_id(n) in
+                  {'button1','button2','button3','alertTitle','action_mode_close_button'} for n in nodes),
+          'Downloads com busca, diálogo ou seleção ativa. Nenhum arquivo aberto.')
+    headers=[b for n,b in visible_boxes(nodes) if player_id(n)!='title'
+             and any(re.fullmatch(r'(?:(?:arquivos em|files in) )?["“]?downloads?["”]?',s) for s in label(n))]
+    check(headers,'A pasta Downloads não foi confirmada no app Arquivos.')
+    titles=[n for n in nodes if player_id(n)=='title']
+    matches=[n for n in titles if n.get('text')==name]
+    print('Downloads | títulos visíveis',len(titles),'| nome completo encontrado',len(matches),flush=True)
+    check(len(matches)==1,'Downloads sem um único nome exato para o MP4. Nenhum arquivo aberto.')
+    item=matches[0]
+    box=bounds(item)
+    check(box and item.get('enabled')=='true' and any(b[3]<=box[1] for b in headers),
+          'Posição do título do vídeo em Downloads não confirmada.')
+    return item
+
 def check_player_controls(nodes):
     ids={player_id(n) for n in nodes}
     video=sum(n.get('class') in VIDEO_VIEWS for n in nodes)
@@ -128,7 +147,7 @@ def check_player_controls(nodes):
     text=' '.join(s for n in nodes for s in label(n) if s)
     check(not re.search(r"can[’']?t play|cannot play|unable to play|não (?:foi |é )?possível reproduzir"
                         r"|erro (?:ao|de) reprodu|vídeo incompatível",text),
-          'O player informou erro ao reproduzir o MP4. Confira a abertura em Downloads.')
+          'O player informou erro ao reproduzir o MP4. Confira manualmente o mesmo arquivo em Downloads.')
     check(not ids.intersection({'button1','button2','button3','alertTitle','message','parentPanel',
                                 'buttonPanel','alert_dialog','contentPanel','permission_allow_button'})
           and not any(n.get('class','').endswith(('Dialog','EditText')) for n in nodes),
@@ -286,7 +305,7 @@ def unpack_block(raw,index):
         raise ScreenError('bloco de tela inválido') from None
     return header[1],int(header[2]),payload
 
-def parse_screen(fmt,payload,allow_resolver=False,player=False):
+def parse_screen(fmt,payload,allow_resolver=False,player=False,downloads=False):
     if fmt=='G':
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(payload)) as source:
@@ -313,6 +332,10 @@ def parse_screen(fmt,payload,allow_resolver=False,player=False):
     packages={n.get('package') for n in all_nodes if n.get('package')}
     if packages & {'com.android.permissioncontroller','com.google.android.permissioncontroller'}:
         raise ScreenError('janela de permissão do Android. Confira as permissões no aparelho')
+    if downloads:
+        if len(packages)==1 and packages<=FILES and all(n.get('package') in FILES for n in all_nodes):
+            return all_nodes
+        raise ScreenError('app Arquivos do Android não confirmado em Downloads')
     if player:
         if packages=={PLAYER}: return all_nodes
         if allow_resolver and packages and packages<=RESOLVERS|{PLAYER}: return all_nodes
@@ -330,10 +353,10 @@ class Instagram:
         self.shell=phone.shell
         self.user=user
         self.advisor=ScreenAdvisor()
-    def _capture(self,chunked,allow_resolver=False,player=False,reveal=None):
+    def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
         try:
-            cmd=capture_command(path,chunked,detailed=reveal is not None)
+            cmd=capture_command(path,chunked,detailed=downloads or reveal is not None)
             if player and reveal is not None: cmd=reveal_player(*reveal)+cmd
             fmt,size,data=unpack_block(self.shell(cmd),0)
             if not 0<size<=MAX_XML: raise ScreenError('tamanho de captura inválido')
@@ -351,7 +374,7 @@ class Instagram:
                     parts.append(part)
                 data=b''.join(parts)
             if len(data)!=size: raise ScreenError('captura incompleta')
-            return parse_screen(fmt,data,allow_resolver,player)
+            return parse_screen(fmt,data,allow_resolver,player,downloads)
         except (OSError,RuntimeError):
             raise ScreenError('falha de comunicação com exeCommand') from None
         finally:
@@ -361,7 +384,7 @@ class Instagram:
                 except (OSError,RuntimeError):
                     print('Aviso. Não foi possível confirmar a remoção da captura temporária.')
 
-    def screen(self,step='Instagram',allow_resolver=False,player=False,reveal=None):
+    def screen(self,step='Instagram',allow_resolver=False,player=False,reveal=None,downloads=False):
         for attempt in (1,2):
             point=reveal if attempt==1 else None
             if point is None: time.sleep(3 if attempt==1 else 2)
@@ -369,9 +392,10 @@ class Instagram:
                 # Na prévia pelo player, use blocos já na primeira leitura das telas grandes.
                 # Preserve a leitura completa feita logo após o toque, mesmo se
                 # a barra desaparecer enquanto o PhoneGrid devolve os blocos.
-                blocks=point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
+                blocks=downloads or point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
                                        step in ('perfil','editor do Reel','Novo reel','conferência da legenda'))
-                return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player,reveal=point)
+                return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player,
+                                     reveal=point,downloads=downloads)
             except PlayerBlocked as exc:
                 raise RuntimeError(str(exc)) from None
             except ScreenError as exc:
@@ -423,7 +447,23 @@ class Instagram:
         if index is None: return []
         return [candidates[index]]
 
-    def _player_target(self,uri):
+    def _from_downloads(self,uri):
+        # A conferência no shell não prova que o player consegue ler a URI.
+        # Abra pelo app Arquivos para o Android cuidar do encaminhamento.
+        name=os.getenv('REUSAR_MP4','').strip()
+        check(os.getenv('MODO')=='previa' and os.getenv('LIMPAR','NAO')=='NAO'
+              and os.getenv('DOCUMENTOS_DIRETO')=='SIM' and is_video_document(uri)
+              and uri==DOCUMENT_BASE+name,'MP4 de Downloads divergente da cópia conferida.')
+        print('Downloads | abrindo o app Arquivos do Android.',flush=True)
+        result=self.shell('am start -W -a android.intent.action.VIEW_DOWNLOADS 2>&1')
+        check(re.search(r'Status:\s*ok\b',result,re.I) and
+              not re.search(r'exception|permission denial|error:|error type|timeout',result,re.I),
+              'O Android não conseguiu abrir Downloads.')
+        files=self.screen('lista de Downloads',downloads=True)
+        self.tap(download_item(files,name))
+        print('Downloads | título exato tocado. Conferindo o player.',flush=True)
+
+    def _direct_player(self,uri):
         # Um novo player para o conteúdo já conferido, sem escolher arquivos por posição.
         command=('am start -W -a android.intent.action.VIEW -d '+uri+
                  ' -t video/mp4 -n '+PLAYER+'/.app.MovieActivity -f 0x18000000'
@@ -432,6 +472,12 @@ class Instagram:
         check(not re.search(r'exception|permission denial|error:|error type|not started|timeout',result,re.I)
               and re.search(r'Status:\s*ok\b',result,re.I),
               'Não foi possível iniciar o player Gallery3D com o vídeo. Confira o app de vídeo do aparelho.')
+
+    def _player_target(self,uri):
+        if os.getenv('VIA_DOWNLOADS')=='SIM':
+            self._from_downloads(uri)
+        else:
+            self._direct_player(uri)
         # No Gallery3D, pausar revela os controles e evita que sumam durante a leitura.
         if 'MPPaused' not in self.shell(PLAYER_PAUSE):
             print('Player | comando de pausa inicial sem confirmação.',flush=True)

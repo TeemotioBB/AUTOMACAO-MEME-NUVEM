@@ -1,4 +1,4 @@
-# Meme Piloto 2.10 • Railway + PhoneGrid • 19h de Brasília
+# Meme Piloto 2.11 • Railway + PhoneGrid • 19h de Brasília
 
 Esta versão experimental usa o Android do PhoneGrid e uma conta pessoal já conectada. A IA é opcional, vem desligada e só pode ser usada na prévia. O piloto funciona sem a API da Meta. O computador só participa da configuração inicial. O Instagram pode restringir automações não autorizadas. Verifique os termos antes do uso. O caminho pelo player ainda precisa ser validado no seu aparelho. O adaptador depende dos botões e das permissões do app e pode precisar de ajustes.
 
@@ -45,7 +45,7 @@ Para testar a cópia que já está em Download, atualize o serviço em `MODO=pau
 
 ```dotenv
 MODO=galeria
-TESTE_ID=galeria-v210-01
+TESTE_ID=galeria-v211-01
 REUSAR_MP4=meme_b180403edc7ac960.mp4
 CAPA=NAO
 AUTORIZAR=NAO
@@ -54,7 +54,7 @@ LIMPAR=NAO
 
 Execute uma vez. O primeiro MP4 disponível no Drive deve continuar sendo o mesmo. Se a cópia estiver ausente ou diferente, o teste para sem reenviar o vídeo. Em `galeria`, o piloto não abre o Instagram. Ao terminar, volte a `MODO=pausa`. Se faltar `Desligamento confirmado`, confira o painel do PhoneGrid imediatamente.
 
-### Como interpretar o teste da V2.10
+### Como interpretar o teste da V2.11
 
 Na reutilização, o piloto solicita a indexação individual antes de consultar a coleção. Se o Android retornar `DeadObjectException`, a conexão com o serviço foi interrompida. O piloto espera três segundos e tenta recuperar o acesso uma vez. Se a leitura de um endereço conhecido foi interrompida, ele tenta ler o mesmo endereço de novo. Cada endereço aceito precisa devolver conteúdo com o mesmo MD5 do arquivo no Drive.
 
@@ -70,14 +70,15 @@ Se as quedas persistirem, informe ao suporte que o comando `content query` execu
 
 ### Prévia depois de confirmar o MP4 por Documentos
 
-Para atualizar da V2.9, preserve o volume e as credenciais. Use `MODO=pausa` e substitua `instagram.py` e `main.py` juntos. A atualização também inclui os testes do player e os guias. Se já conferiu o MP4 por Documentos, não precisa repetir o teste da galeria. Depois do deploy, deixe o telefone desligado e aplique as variáveis a seguir. Use o nome exato do MP4 que já foi conferido no aparelho e um identificador de teste inédito.
+Para atualizar da V2.10, preserve o volume e as credenciais. Use `MODO=pausa` e substitua `instagram.py` e `main.py` juntos. A atualização também inclui os testes de Downloads e os guias. Se já conferiu o MP4 por Documentos, não precisa repetir o teste da galeria. Depois do deploy, deixe o telefone desligado e aplique as variáveis a seguir. Use o nome exato do MP4 que já foi conferido no aparelho e um identificador de teste inédito.
 
 ```dotenv
 MODO=previa
-TESTE_ID=previa-v210-01
+TESTE_ID=previa-v211-01
 REUSAR_MP4=meme_b180403edc7ac960.mp4
 DOCUMENTOS_DIRETO=SIM
 VIA_PLAYER=SIM
+VIA_DOWNLOADS=SIM
 IA_TELA=NAO
 CAPA=PRIMEIRA
 LEGENDAS=DESCRICAO
@@ -91,9 +92,13 @@ Execute uma vez. O piloto confere o MP4 local e o conteúdo lido por Documentos 
 
 ### Abertura do editor na prévia
 
-Com `VIA_PLAYER=SIM`, o piloto tenta reproduzir o caminho manual pelo player do Android. Esta opção requer `MODO=previa`, `LIMPAR=NAO` e o player Gallery3D. Se o log da V2.9 indicou “superfície do vídeo (alvos encontrados 0)”, a leitura reconheceu o Gallery3D, mas não encontrou o identificador esperado para o vídeo. A V2.10 aceita outras formas de identificar a área. Esse ajuste independe da IA.
+O log “MP4 confirmado por conteúdo” confirma que o comando de leitura do Android recebeu os bytes esperados. O player ainda precisa abrir e decodificar o arquivo. Se ele mostrou um erro de reprodução, o log sozinho não distingue uma falha ao acessar o endereço de uma incompatibilidade de vídeo ou áudio.
 
-1. Depois de conferir o perfil, o piloto abre o endereço do MP4 verificado no `com.android.gallery3d/.app.MovieActivity`. Tenta pausar o vídeo com o player em foco para manter os controles na tela. Se os controles estiverem ocultos, procura a área do vídeo pelo identificador, tipo de componente ou painel do filme. Se o Android expuser apenas uma janela vazia, compara os limites dela com as dimensões da tela. Antes do toque central, confere se MovieActivity continua em foco. Envia um toque, pede a pausa e captura os controles na mesma chamada ao Android, sem a espera de três segundos. Uma nova leitura da mesma etapa não repete o toque.
+A V2.11 oferece a opção `VIA_DOWNLOADS=SIM` para repetir o caminho manual pelo app Arquivos. O padrão continua `NAO`. Ative a opção somente com a configuração de prévia acima. Ela não usa IA. Não é necessário reenviar o vídeo, mudar permissões nem redefinir a fila.
+
+Com `VIA_DOWNLOADS=SIM`, o piloto procura o nome completo do MP4 no app Arquivos do Android (DocumentsUI). O nome pode estar abreviado visualmente, desde que o Android forneça o texto completo na leitura da tela. Se houver um único título correspondente na pasta Downloads, o piloto toca nele. Se o nome estiver incompleto, houver mais de uma correspondência ou surgir outro aplicativo, o teste para. Com `VIA_DOWNLOADS=NAO` e `VIA_PLAYER=SIM`, o piloto usa a abertura direta da V2.10.
+
+1. Depois de conferir o perfil e abrir o MP4, o piloto tenta pausar o vídeo no Gallery3D. Se os controles estiverem ocultos, procura o centro do vídeo e confere se MovieActivity continua em foco. Envia um toque, pede a pausa e captura os controles na mesma chamada ao Android. Uma nova leitura da mesma etapa não repete o toque.
 2. Se o atalho indicar Reels, o piloto tenta usá-lo. Se o atalho estiver ausente ou apontar para outro app, procura o menu de compartilhamento do player. Pode expandir “Ver tudo” e escolher Reels quando aparecer junto de Feed ou Stories. Se o player estiver indisponível, confira qual app abre o vídeo no aparelho.
 3. Se aparecer o feed, o piloto volta ao mesmo MP4 pelo player uma vez e procura novamente o atalho ou o menu. Se cair no feed pela segunda vez, o teste para. A aba Reels do feed não serve para compartilhar o MP4.
 4. No editor, o piloto usa as ferramentas visíveis para reconhecer a tela e toca uma única vez em “Avançar”. Não toca em “Editar vídeo”. Se já estiver em “Novo reel”, segue para a legenda.
@@ -107,7 +112,7 @@ Se a tela de permissões aparecer ou a escolha for ambígua, confira o aparelho 
 
 O registro `Instagram | perfil conferido. Abrindo o vídeo.` indica que a conta foi verificada e o piloto vai solicitar a abertura do vídeo. A confirmação da prévia é `Prévia validada. Não foi tocado Compartilhar.` Confira também o desligamento e volte a `MODO=pausa`.
 
-Com `VIA_PLAYER=NAO` ou sem essa variável, a prévia usa o compartilhamento direto da V2.8, com uma segunda tentativa se cair no feed.
+Com `VIA_DOWNLOADS=NAO` e `VIA_PLAYER=NAO` ou sem ambas as variáveis, a prévia usa o compartilhamento direto da V2.8, com uma segunda tentativa se cair no feed.
 
 Com o player, as capturas após o toque central, do perfil, do editor, de Novo reel e da conferência da legenda usam blocos desde a primeira leitura para reduzir o risco de respostas cortadas. Se aparecer `Tela |`, a mensagem indica a etapa e o motivo da falha na leitura do XML do Android. Na segunda tentativa, o piloto pede uma nova captura simplificada e a lê em blocos. Não repete o toque anterior. Se a leitura falhar de novo, o teste para. Para diagnóstico, bastam as linhas de etapa e o erro final. Não compartilhe o XML da tela, os dados codificados ou as credenciais.
 
@@ -117,9 +122,11 @@ O log `Player | elementos` resume a estrutura da janela. `surface_view 0` indica
 
 | Mensagem | O que verificar |
 |---|---|
+| `nome completo encontrado` ou `título exato tocado` | O segundo registro confirma o toque no título. Confira se a tela seguinte é a do player. |
+| `Downloads sem um único nome exato` | Confira se o MP4 esperado está visível em Downloads. O piloto não escolhe pela posição nem por uma parte do nome. |
 | `centro identificado` | O piloto calculou o ponto a partir da tela atual. Procure em seguida o atalho Reels ou a seleção no menu. |
 | `fora de foco ou foco indisponível` | O Android não confirmou a janela do vídeo. O piloto cancelou o toque central. |
-| `erro ao reproduzir` ou `Janela de aviso` | Verifique se o MP4 abre manualmente em Downloads e se existe um aviso no player. |
+| `erro ao reproduzir` ou `Janela de aviso` | Pare os testes automáticos e tente abrir manualmente o mesmo MP4 em Downloads. Se também falhar, verifique se o original do Drive toca e confira o formato do arquivo antes de outra tentativa. |
 | `Nenhum atalho Reels ou menu` | A segunda leitura não identificou os controles. Guarde as linhas `Player`, `Tela` e o erro final. Não compartilhe credenciais ou o XML da tela. |
 
 Confirme o desligamento e retorne a `MODO=pausa`. Cada nova prévia precisa de outro `TESTE_ID`.
@@ -135,7 +142,7 @@ Comece com `IA_TELA=NAO`. Para testar a ajuda da OpenAI depois, mantenha `MODO=p
 
 ### Outros testes
 
-Para testar um novo arquivo, defina `DOCUMENTOS_DIRETO=NAO`, remova `REUSAR_MP4` e use um novo `TESTE_ID`. A reutilização só vale para `galeria` e `previa`. Em `publicar`, o MP4 é enviado novamente. Galeria e prévia consomem minutos e podem deixar arquivos de teste no celular.
+Para testar um novo arquivo, defina `VIA_DOWNLOADS=NAO` e `DOCUMENTOS_DIRETO=NAO`, remova `REUSAR_MP4` e use um novo `TESTE_ID`. A reutilização só vale para `galeria` e `previa`. Em `publicar`, o MP4 é enviado novamente. Galeria e prévia consomem minutos e podem deixar arquivos de teste no celular.
 
 | MODO | O que conferir |
 |---|---|
@@ -160,7 +167,7 @@ Dentro de Pendentes, coloque os MP4 diretamente. O sistema escolhe por data de c
 
 ## 6. Ative apenas depois da prévia
 
-A prévia com player e Documentos não valida o fluxo de publicação. Antes de considerar a publicação, teste a prévia pelo MediaStore com `VIA_PLAYER=NAO`, `IA_TELA=NAO`, `DOCUMENTOS_DIRETO=NAO`, sem `REUSAR_MP4` e com `CAPA=NAO` ou `CAPA=SIM`. Confira o log “Galeria confirmada”.
+A prévia com player e Documentos não valida o fluxo de publicação. Antes de considerar a publicação, teste a prévia pelo MediaStore com `VIA_DOWNLOADS=NAO`, `VIA_PLAYER=NAO`, `IA_TELA=NAO`, `DOCUMENTOS_DIRETO=NAO`, sem `REUSAR_MP4` e com `CAPA=NAO` ou `CAPA=SIM`. Confira o log “Galeria confirmada”.
 
 Para uma publicação real, ajuste MODO=publicar e AUTORIZAR="PUBLICAR @seuusuario" com o perfil exato em minúsculas. Deixe LIMPAR=NAO no primeiro teste. A execução dentro da janela já pode publicar, inclusive se iniciada manualmente.
 

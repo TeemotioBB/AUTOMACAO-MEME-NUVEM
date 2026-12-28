@@ -18,6 +18,13 @@ def reserve(db,mode):
     return True
 
 def run(db,drive,phone,mode,day):
+    if os.getenv('VIA_DOWNLOADS')=='SIM':
+        check(mode=='previa' and os.getenv('LIMPAR','NAO')=='NAO'
+              and os.getenv('VIA_PLAYER')=='SIM' and os.getenv('DOCUMENTOS_DIRETO')=='SIM'
+              and re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',os.getenv('REUSAR_MP4','').strip())
+              and os.getenv('CAPA','NAO') in ('NAO',FIRST_RECENT),
+              'VIA_DOWNLOADS exige previa com VIA_PLAYER=SIM, DOCUMENTOS_DIRETO=SIM, '
+              'REUSAR_MP4 válido, CAPA=PRIMEIRA ou NAO e LIMPAR=NAO')
     if os.getenv('VIA_PLAYER')=='SIM' or os.getenv('IA_TELA')=='SIM':
         check(mode=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
               'VIA_PLAYER e IA_TELA exigem MODO=previa e LIMPAR=NAO')
@@ -63,7 +70,7 @@ def run(db,drive,phone,mode,day):
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
-    print('V2.10 | Iniciando sessão do PhoneGrid.')
+    print('V2.11 | Iniciando sessão do PhoneGrid.')
     with phone.session():
         if reuse:
             uri=phone.reuse(name,f['md5Checksum'])
@@ -115,7 +122,7 @@ def main():
     now=datetime.datetime.now(ZoneInfo('America/Sao_Paulo'))
     day=slot(now)
     check(os.getenv('CAPA','NAO') in ('SIM','NAO',FIRST_RECENT),'Confira CAPA')
-    for flag in ('LIMPAR','DOCUMENTOS_DIRETO','VIA_PLAYER','IA_TELA'):
+    for flag in ('LIMPAR','DOCUMENTOS_DIRETO','VIA_PLAYER','VIA_DOWNLOADS','IA_TELA'):
         check(os.getenv(flag,'NAO') in ('SIM','NAO'),'Confira '+flag)
     if mode in ('galeria','previa','publicar'):
         check(os.path.ismount('/data') and os.path.isdir('/data'),'Monte o volume persistente em /data antes do teste')
