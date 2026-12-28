@@ -4,7 +4,7 @@ import os, time, re, sqlite3, secrets, datetime, sys, fcntl
 from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
 from services import Drive,Phone,env,check,is_video_document
-from instagram import Instagram
+from instagram import Instagram,FIRST_RECENT
 
 def reserve(db,mode):
     if mode not in ('galeria','previa'): return True
@@ -18,6 +18,10 @@ def reserve(db,mode):
     return True
 
 def run(db,drive,phone,mode,day):
+    first_recent=os.getenv('CAPA')==FIRST_RECENT
+    if first_recent:
+        check(mode=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
+              'CAPA=PRIMEIRA só funciona em MODO=previa com LIMPAR=NAO')
     db.execute('CREATE TABLE IF NOT EXISTS fila(dia TEXT PRIMARY KEY,arquivo TEXT UNIQUE,md5 TEXT UNIQUE,ref TEXT,estado TEXT)')
     if db.execute("SELECT 1 FROM fila WHERE dia=? OR estado IN ('preparando','incerto')",(day,)).fetchone():
         print('Pausa. Horário já usado ou publicação para revisar.'); return
@@ -27,7 +31,9 @@ def run(db,drive,phone,mode,day):
     ref=secrets.token_hex(8)
     marker='M'+ref[:10]
     caption,cover=assets(drive,f,marker)
-    print('Legenda validada para envio, caracteres',len(caption),'| capa',bool(cover))
+    print('Legenda validada para envio, caracteres',len(caption),'| capa',os.getenv('CAPA','NAO'))
+    if caption==marker:
+        print('Legenda contém apenas a referência. A descrição do MP4 está vazia.')
     if mode=='diagnostico':
         print('Estado do PhoneGrid',phone.call('info').get('envStatus'),'| nenhum comando enviado ao Android'); return
     name='meme_'+ref+'.mp4'
@@ -38,7 +44,7 @@ def run(db,drive,phone,mode,day):
     reuse=os.getenv('REUSAR_MP4','').strip() if mode in ('galeria','previa') else ''
     if os.getenv('DOCUMENTOS_DIRETO')=='SIM':
         check(mode=='previa' and reuse and not cover and os.getenv('LIMPAR','NAO')=='NAO',
-              'DOCUMENTOS_DIRETO exige previa com REUSAR_MP4, sem capa e sem limpeza')
+              'DOCUMENTOS_DIRETO exige previa com REUSAR_MP4, sem capa do Drive e sem limpeza')
     if reuse:
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',reuse),'Confira REUSAR_MP4')
         name=reuse
@@ -50,7 +56,7 @@ def run(db,drive,phone,mode,day):
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
-    print('V2.6 | Iniciando sessão do PhoneGrid.')
+    print('V2.8 | Iniciando sessão do PhoneGrid.')
     with phone.session():
         if reuse:
             uri=phone.reuse(name,f['md5Checksum'])
@@ -60,8 +66,8 @@ def run(db,drive,phone,mode,day):
         document=is_video_document(uri)
         if document:
             check(mode in ('galeria','previa') and not cover and os.getenv('LIMPAR','NAO')=='NAO',
-                  'Documentos disponível apenas em testes sem capa e sem limpeza.')
-        cover_name=None
+                  'Documentos disponível apenas em testes sem capa do Drive e sem limpeza.')
+        cover_name=FIRST_RECENT if first_recent else None
         if cover:
             cover_name=name.replace('.mp4','.png')
             digest=hashlib.md5(cover).hexdigest()
@@ -101,7 +107,8 @@ def main():
     check(mode in ('diagnostico','galeria','previa','publicar'),'MODO inválido')
     now=datetime.datetime.now(ZoneInfo('America/Sao_Paulo'))
     day=slot(now)
-    for flag in ('CAPA','LIMPAR','DOCUMENTOS_DIRETO'):
+    check(os.getenv('CAPA','NAO') in ('SIM','NAO',FIRST_RECENT),'Confira CAPA')
+    for flag in ('LIMPAR','DOCUMENTOS_DIRETO'):
         check(os.getenv(flag,'NAO') in ('SIM','NAO'),'Confira '+flag)
     if mode in ('galeria','previa','publicar'):
         check(os.path.ismount('/data') and os.path.isdir('/data'),'Monte o volume persistente em /data antes do teste')

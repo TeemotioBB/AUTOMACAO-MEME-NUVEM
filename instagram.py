@@ -16,6 +16,146 @@ def unique(nodes,step):
     check(len(nodes)==1,'Revise a tela de '+step+' (alvos encontrados '+str(len(nodes))+')')
     return nodes[0]
 
+# Um SEND restrito ao Instagram ainda pode exibir o seletor do Android.
+RESOLVERS={'android','com.android.intentresolver','com.google.android.intentresolver',
+           'com.android.systemui','com.android.internal.app'}
+REEL_NAMES={'reel','reels','instagram reels','reels do instagram','instagram, reels',
+            'criar reel','create reel'}
+REEL_TITLES={'novo reel','new reel','novo vídeo do reels','new reels','editar reel','edit reel'}
+SEND='-a android.intent.action.SEND -t video/mp4'
+
+def reel_component(output):
+    """Aceita só um destino de compartilhamento de Reels anunciado pelo app instalado."""
+    targets=set()
+    for line in output.splitlines():
+        component=line.strip()
+        if not re.fullmatch(r'com\.instagram\.android/(?:\.|com\.instagram\.)[\w.$]+',component,re.ASCII):
+            continue
+        cls=component.rsplit('.',1)[-1]
+        if re.fullmatch(r'(?:ShareHandlerActivity\$)?(?:Reels?|Clips?)Share(?:Handler|Receiver|Target)?Activity',cls):
+            targets.add(component)
+    return next(iter(targets)) if len(targets)==1 else None
+
+def feed_visible(nodes):
+    # Um botão Reels na navegação inferior abre o consumo de vídeos.
+    home=find(nodes,['início','página inicial','home'],['feed_tab','home_tab','tab_home'])
+    story=find(nodes,['seu story','seus stories','sua história','your story'])
+    profile=find(nodes,['perfil','profile','seu perfil','your profile'],['profile_tab'])
+    return bool((home and (profile or story)) or (story and profile)
+                or any(n.get('selected')=='true' for n in home))
+
+def is_resolver(nodes):
+    return bool(any(n.get('package') in ('com.android.intentresolver','com.google.android.intentresolver')
+                    for n in nodes)
+                or (find(nodes,['bluetooth']) and find(nodes,['quick share']))
+                or find(nodes,[],['resolver_list','resolver_list_container','resolver_grid',
+                               'chooser_list','resolver_drawer_layout','profile_pager','button_once'])
+                or find(nodes,['abrir com','open with','compartilhar com','share with','complete action using']))
+
+def video_editor(nodes):
+    tools=(('áudio','audio'),('texto','text'),('voz','voiceover','voice'),
+           ('legendas','captions'),('figurinhas','stickers'))
+    return sum(bool(find(nodes,words)) for words in tools)>=2
+
+def next_buttons(nodes):
+    return [n for n in nodes if n.get('enabled')=='true' and any(
+        re.fullmatch(r'(?:avançar|next)(?:\s*(?:→|➜|➔|>))?',text) for text in label(n))]
+
+FIRST_RECENT='PRIMEIRA'
+EDIT_COVER={'editar capa','edit cover'}
+CAMERA_ROLL={'adicionar do rolo da câmera','adicionar do rolo da camera',
+             'adicionar da galeria','add from camera roll','add from gallery'}
+RECENTS={'recentes','recents','recent'}
+CAPTION_HINTS={'legenda','caption','escreva uma legenda e adicione hashtags',
+               'escreva uma legenda','adicione uma legenda','write a caption',
+               'write a caption and add hashtags','add a caption'}
+
+def caption_hint(text):
+    return text.strip().casefold().rstrip('.… ') in CAPTION_HINTS
+
+def caption_fields(nodes,caption):
+    # A tela "Novo reel" também pode expor a legenda como um texto clicável.
+    fields=[]
+    for n in nodes:
+        if n.get('enabled')!='true': continue
+        text=n.get('text','')
+        field_id='caption' in n.get('resource-id','').casefold()
+        hint=any(caption_hint(s) for s in label(n)+[n.get('hint','')])
+        if n.get('class')=='android.widget.EditText' and (hint or field_id or text==caption):
+            fields.append(n)
+    if fields or not find(nodes,REEL_TITLES): return fields
+    return [n for n in nodes if n.get('enabled')=='true' and
+            (n.get('text')==caption or any(caption_hint(s) for s in label(n)))]
+
+def checked_caption(nodes,caption):
+    field=unique(caption_fields(nodes,caption),'legenda preenchida')
+    check(field.get('text')==caption,'Legenda divergente. Confira o texto no Instagram.')
+
+def bounds(node):
+    match=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',node.get('bounds',''))
+    if match:
+        left,top,right,bottom=map(int,match.groups())
+        if left<right and top<bottom: return left,top,right,bottom
+
+def visible_boxes(nodes):
+    return [(n,box) for n in nodes if n.get('visible-to-user')!='false'
+            and (box:=bounds(n)) is not None]
+
+def first_recent_photo(nodes):
+    # Exija a célula superior esquerda abaixo do título. Se ela estiver
+    # ausente ou for uma câmera/vídeo, não avance para outra posição.
+    header=unique(find(nodes,RECENTS),'álbum Recentes')
+    title=bounds(header)
+    check(title and header.get('visible-to-user')!='false','Posição de Recentes indisponível')
+    boxes=visible_boxes(nodes)
+    width=max(b[2] for _,b in boxes)
+    candidates={}
+    for n,box in boxes:
+        left,top,right,bottom=box
+        w,h=right-left,bottom-top
+        if not (left<=width*.06 and title[3]-width*.04<=top<=title[3]+width*.16
+                and width*.20<=w<=width*.53 and .70*w<=h<=2.15*w): continue
+        info=' '.join(label(n)+[n.get('resource-id','').casefold()])
+        photo=(n.get('class','').endswith('ImageView') or n.get('clickable')=='true'
+               or re.search(r'foto|photo|imagem|image|thumbnail|gallery_item',info))
+        if photo and n.get('enabled')=='true': candidates[box]=n
+    check(candidates,'Primeira miniatura de Recentes não identificada. Nenhuma imagem escolhida.')
+    # A imagem e seu contêiner podem representar a mesma miniatura.
+    box=min(candidates,key=lambda b:(b[1],b[0]))
+    x1,y1,x2,y2=box
+    for left,top,right,bottom in candidates:
+        check(abs(left+right-x1-x2)<=width*.08 and abs(top+bottom-y1-y2)<=width*.08,
+              'Primeira miniatura ambígua. Confira Recentes.')
+    for n,(left,top,right,bottom) in boxes:
+        if x1<=(left+right)/2<=x2 and y1<=(top+bottom)/2<=y2:
+            info=' '.join(label(n)+[n.get('resource-id','').casefold()])
+            duration=any(re.fullmatch(r'(?:\d+:)?\d{1,2}:\d{2}',value) for value in label(n))
+            check(not duration and not re.search(r'v[ií]deo|\bc[aâ]mera\b|camera_button|\.mp4\b',info),
+                  'Primeiro item de Recentes pode ser câmera ou vídeo. Confira a foto.')
+    return candidates[box]
+
+def cover_done(nodes):
+    check(not find(nodes,['compartilhar','share','salvar rascunho','save draft']),
+          'A tela atual não é a confirmação da capa')
+    check(find(nodes,EDIT_COVER|CAMERA_ROLL|{'cortar imagem do perfil','crop profile picture'}),
+          'Editor da capa não identificado. Confira a seleção.')
+    done=find(nodes,['concluir','concluído','concluido','pronto','done','ok','confirmar',
+                     'confirm','salvar','save','✓','✔'],
+              ['action_bar_button_done','done_button','confirm_button','save_button'])
+    if not done and os.getenv('MODO')=='previa':
+        # Em algumas versões o visto não tem texto. Só aceite o controle
+        # clicável à direita do título dentro da própria barra de Editar capa.
+        title=bounds(unique(find(nodes,EDIT_COVER),'título de Editar capa'))
+        check(title and find(nodes,CAMERA_ROLL|{'cortar imagem do perfil','crop profile picture'}),
+              'Confirmação de capa sem contexto suficiente')
+        boxes=visible_boxes(nodes)
+        width=max(b[2] for _,b in boxes)
+        cy=(title[1]+title[3])/2
+        done=[n for n,(l,t,r,b) in boxes if l>=max(title[2],.75*width) and t<=cy<=b
+              and r-l<=.25*width and b-t<=.25*width and n.get('enabled')=='true'
+              and n.get('clickable')=='true' and not any(label(n))]
+    return unique(done,'confirmação de capa')
+
 # O XML pode ser maior que a resposta de exeCommand. O primeiro transporte
 # usa gzip e Base64. Se falhar, uma nova captura fica disponível em blocos.
 MAX_XML=1024*1024
@@ -64,7 +204,7 @@ def unpack_block(raw,index):
         raise ScreenError('bloco de tela inválido') from None
     return header[1],int(header[2]),payload
 
-def parse_screen(fmt,payload):
+def parse_screen(fmt,payload,allow_resolver=False):
     if fmt=='G':
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(payload)) as source:
@@ -87,15 +227,23 @@ def parse_screen(fmt,payload):
         line,col=exc.position
         raise ScreenError(f'XML inválido na linha {line}, coluna {col}') from None
     if root.tag!='hierarchy': raise ScreenError('hierarquia inválida')
-    nodes=[n for n in root.iter('node') if n.get('package')==APP]
-    if not nodes: raise ScreenError('Instagram não está visível na janela atual')
+    all_nodes=list(root.iter('node'))
+    packages={n.get('package') for n in all_nodes if n.get('package')}
+    if packages & {'com.android.permissioncontroller','com.google.android.permissioncontroller'}:
+        raise ScreenError('janela de permissão do Android. Confira as permissões no aparelho')
+    if allow_resolver and packages and packages<=RESOLVERS:
+        return all_nodes
+    nodes=[n for n in all_nodes if n.get('package')==APP]
+    if not nodes:
+        if packages & RESOLVERS: raise ScreenError('janela do sistema em primeiro plano')
+        raise ScreenError('Instagram não está visível na janela atual')
     return nodes
 
 class Instagram:
     def __init__(self,phone,user):
         self.shell=phone.shell
         self.user=user
-    def _capture(self,chunked):
+    def _capture(self,chunked,allow_resolver=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
         try:
             fmt,size,data=unpack_block(self.shell(capture_command(path,chunked)),0)
@@ -114,7 +262,7 @@ class Instagram:
                     parts.append(part)
                 data=b''.join(parts)
             if len(data)!=size: raise ScreenError('captura incompleta')
-            return parse_screen(fmt,data)
+            return parse_screen(fmt,data,allow_resolver)
         except (OSError,RuntimeError):
             raise ScreenError('falha de comunicação com exeCommand') from None
         finally:
@@ -124,18 +272,18 @@ class Instagram:
                 except (OSError,RuntimeError):
                     print('Aviso. Não foi possível confirmar a remoção da captura temporária.')
 
-    def screen(self,step='Instagram'):
+    def screen(self,step='Instagram',allow_resolver=False):
         for attempt in (1,2):
             time.sleep(3 if attempt==1 else 2)
             try:
-                return self._capture(chunked=attempt==2)
+                return self._capture(chunked=attempt==2,allow_resolver=allow_resolver)
             except ScreenError as exc:
                 print(f'Tela | {step} | tentativa {attempt}/2 | {exc}',flush=True)
                 if attempt==2:
                     raise RuntimeError(f'Falha ao ler a tela de {step}. {exc}.') from None
     def tap(self,node):
-        b=list(map(int,re.findall(r'-?\d+',node.get('bounds',''))))
-        check(len(b)==4 and 0<=b[0]<b[2] and 0<=b[1]<b[3],'Botão fora da tela')
+        b=bounds(node)
+        check(b,'Botão fora da tela')
         self.shell(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}')
     def profile(self):
         self.shell('monkey -p '+APP+' -c android.intent.category.LAUNCHER 1')
@@ -150,60 +298,138 @@ class Instagram:
         def choose(screen,words,step):
             self.tap(unique(find(screen,words),step))
             return self.screen(step)
-        nodes=choose(nodes,['editar capa','edit cover','capa','cover'],'editar capa')
-        nodes=choose(nodes,['adicionar da galeria','adicionar do rolo da câmera','add from camera roll','add from gallery'],'galeria da capa')
-        targets=[n for n in nodes if any(name in t for t in label(n))]
-        self.tap(unique(targets,'nome da capa na galeria'))
+        nodes=choose(nodes,EDIT_COVER,'editar capa')
+        nodes=choose(nodes,CAMERA_ROLL,'rolo da câmera')
+        if name==FIRST_RECENT:
+            check(os.getenv('MODO')=='previa','Primeira foto permitida só em prévia')
+            self.tap(first_recent_photo(nodes))
+            print('Capa | primeira miniatura de Recentes selecionada.',flush=True)
+        else:
+            targets=[n for n in nodes if any(name in t for t in label(n))]
+            self.tap(unique(targets,'nome da capa na galeria'))
         nodes=self.screen('seleção da capa')
         for _ in range(2):
-            if any(n.get('class')=='android.widget.EditText' for n in nodes): return nodes
-            nodes=choose(nodes,['concluir','concluído','pronto','done'],'concluir capa')
+            if find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER): return nodes
+            check(not find(nodes,RECENTS),'Recentes continua aberto. Seleção da capa não confirmada.')
+            self.tap(cover_done(nodes))
+            nodes=self.screen('retorno da capa')
+        check(find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER),'Não retornou a Novo reel após a capa')
         return nodes
+
+    def _open_video(self,uri,caption):
+        preview=os.getenv('MODO')=='previa'
+        component=None
+        if preview:
+            try:
+                output=self.shell('cmd package query-activities --components '+SEND+' -p '+APP+' 2>&1')
+                component=reel_component(output)
+            except (OSError,RuntimeError):
+                print('Instagram | consulta de destinos indisponível.')
+        target=("-n '"+component+"'") if component else '-p '+APP
+        print('Instagram | destino direto de Reels.' if component else
+              'Instagram | verificando a opção Reels no compartilhamento.',flush=True)
+        encoded=base64.b64encode(caption.encode()).decode()
+        extra=' --es android.intent.extra.TEXT "$(echo '+encoded+' | base64 -d)"'
+        command=('am start '+SEND+' --eu android.intent.extra.STREAM '+uri+
+                 ' --grant-read-uri-permission '+target+extra+' 2>&1')
+        # Repita só a abertura do mesmo MP4, somente na prévia e apenas no feed.
+        for attempt in range(2 if preview else 1):
+            result=self.shell(command)
+            check(not re.search(r'exception|permission denial|error:|error type',result,re.I),
+                  'O Android recusou a abertura do vídeo no Instagram.')
+            selected=bool(component)
+            expanded=chose_item=once=False
+            for _ in range(5):
+                nodes=self.screen('editor do Reel',allow_resolver=preview)
+                system=any(n.get('package') in RESOLVERS for n in nodes)
+                if not system and feed_visible(nodes):
+                    check(preview and attempt==0,'O Instagram voltou ao feed. Editor não confirmado.')
+                    print('Instagram | feed reconhecido. Tentando abrir o mesmo vídeo mais uma vez.',flush=True)
+                    break
+                options=find(nodes,REEL_NAMES)
+                formats=find(nodes,['stories','story','instagram stories'])
+                if system: formats+=find(nodes,['feed','instagram feed'])
+                resolver=system and is_resolver(nodes)
+                if resolver and chose_item and not once:
+                    buttons=find(nodes,['só uma vez','apenas uma vez','just once','somente uma vez'],['button_once'])
+                    if buttons and find(nodes,['sempre','always'],['button_always']):
+                        self.tap(unique(buttons,'abrir uma vez'))
+                        once=True
+                        continue
+                if not chose_item and options and (formats or resolver):
+                    self.tap(unique(options,'destino Reels'))
+                    print('Instagram | Reels escolhido no seletor.',flush=True)
+                    chose_item=selected=True
+                    continue
+                if system and resolver and not expanded and not chose_item:
+                    more=find(nodes,['ver tudo','ver mais','see all','show all','more'])
+                    if more:
+                        self.tap(unique(more,'expandir destinos'))
+                        expanded=True
+                        continue
+                check(not system,'Janela do Android sem destino Reels inequívoco. Nenhuma opção escolhida nesta tela.')
+                return nodes,selected
+            else:
+                raise RuntimeError('O seletor não abriu o editor do Reel.')
+        raise RuntimeError('Editor do Reel não confirmado.')
+
     def prepare(self,uri,caption,cover_name=None):
+        if cover_name==FIRST_RECENT:
+            check(os.getenv('MODO')=='previa' and os.getenv('CAPA')==FIRST_RECENT
+                  and os.getenv('LIMPAR','NAO')=='NAO','Primeira foto permitida só em prévia sem limpeza')
         if is_video_document(uri):
-            check(os.getenv('MODO')=='previa' and not cover_name,'Documento permitido só em prévia sem capa')
+            check(os.getenv('MODO')=='previa' and cover_name in (None,FIRST_RECENT),
+                  'Documento permitido só em prévia sem capa do Drive')
         else:
             check(re.fullmatch(r'content://media/external(?:_primary)?/video/media/\d+',uri),'Vídeo inválido')
         print("Instagram | conferindo perfil.",flush=True)
         self.profile()
         print("Instagram | perfil conferido. Abrindo o vídeo.",flush=True)
-        encoded=base64.b64encode(caption.encode()).decode()
-        extra=' --es android.intent.extra.TEXT "$(echo '+encoded+' | base64 -d)"'
-        result=self.shell('am start -a android.intent.action.SEND -t video/mp4 --eu android.intent.extra.STREAM '+uri+' --grant-read-uri-permission -p '+APP+extra+' 2>&1')
-        check(not re.search(r'exception|permission denial|error:|error type',result,re.I),
-              'O Android recusou a abertura do vídeo no Instagram.')
-        reel=False
-        for _ in range(6):
-            nodes=self.screen('editor do Reel')
-            reel=reel or bool(find(nodes,['novo reel','new reel','novo vídeo do reels','new reels','editar reel','edit reel']))
-            fields=[n for n in nodes if n.get('class')=='android.widget.EditText' and
-                    ('caption' in n.get('resource-id','') or any('legenda' in t or 'caption' in t for t in label(n)))]
-            if fields:
-                check(reel,'Formato Reel não confirmado')
-                if cover_name:
-                    nodes=self.cover(nodes,cover_name)
-                    fields=[n for n in nodes if n.get('class')=='android.widget.EditText' and
-                            ('caption' in n.get('resource-id','') or any('legenda' in t or 'caption' in t for t in label(n)))]
-                field=unique(fields,'legenda')
-                if field.get('text')==caption: break
-                check(field.get('text','').casefold() in ('','legenda','caption') or field.get('showing-hint')=='true','Verifique texto pré-existente na legenda')
-                check(re.fullmatch(r'[a-zA-Z0-9 ._#!?,_-]+',caption),'Instagram ignorou o texto Unicode. Teste a legenda simples sem emojis ou acentos.')
-                self.tap(field)
-                self.shell("input text '"+caption.replace(' ','%s')+"'")
-                if 'mInputShown=true' in self.shell('dumpsys input_method | grep mInputShown || true'):
-                    self.shell('input keyevent 4')
-                break
-            choices=find(nodes,['reel','reels','criar reel','create reel'])
-            if choices:
-                self.tap(unique(choices,'formato Reel'))
-                reel=True
-            else:
-                self.tap(unique(find(nodes,['avançar','next']),'avançar'))
-        else: raise RuntimeError('Editor não reconhecido')
-        return self.button(caption)
-    def button(self,caption):
-        nodes=self.screen('conferência da legenda')
-        check(any(n.get('class')=='android.widget.EditText' and n.get('text')==caption for n in nodes),'Legenda divergente')
+        nodes,reel=self._open_video(uri,caption)
+        for step in range(2):
+            check(not feed_visible(nodes),'O editor saiu para o feed. Operação interrompida.')
+            title=bool(find(nodes,REEL_TITLES))
+            reel=reel or title
+            fields=caption_fields(nodes,caption)
+            if fields: break
+            check(step==0 and (title or video_editor(nodes)),
+                  'Tela sem sinais do editor de Reels. Nenhum toque efetuado.')
+            print('Instagram | editor de vídeo reconhecido. Tocando em Avançar.',flush=True)
+            self.tap(unique(next_buttons(nodes),'avançar no editor'))
+            nodes=self.screen('Novo reel')
+        check(reel,'Formato Reel não confirmado')
+        field=unique(fields,'legenda')
+        if field.get('text')!=caption:
+            text=field.get('text','')
+            check(not text.strip() or caption_hint(text) or field.get('showing-hint')=='true',
+                  'Verifique texto pré-existente na legenda')
+            check(re.fullmatch(r'[a-zA-Z0-9 ._#!?,_-]+',caption),
+                  'Instagram ignorou o texto Unicode. Teste a legenda simples sem emojis ou acentos.')
+            self.tap(field)
+            if field.get('class')!='android.widget.EditText':
+                focused=self.screen('entrada da legenda')
+                edit=unique([n for n in focused if n.get('class')=='android.widget.EditText'
+                             and n.get('focused')=='true'],'campo ativo de legenda')
+                check(not edit.get('text') or caption_hint(edit.get('text')),
+                      'Verifique texto pré-existente na legenda')
+            self.shell("input text '"+caption.replace(' ','%s')+"'")
+            ime=self.shell('dumpsys input_method | grep -E "mInputShown|mIsInputViewShown" || true')
+            if 'mInputShown=true' in ime or 'mIsInputViewShown=true' in ime:
+                self.shell('input keyevent 4')
+        if not cover_name or field.get('text')!=caption:
+            nodes=self.screen('conferência da legenda')
+        if cover_name:
+            checked_caption(nodes,caption)
+            print('Instagram | legenda conferida. Abrindo Editar capa.',flush=True)
+            nodes=self.cover(nodes,cover_name)
+        button=self.button(caption,nodes)
+        print('Capa | retorno a Novo reel e legenda conferidos.' if cover_name else
+              'Instagram | legenda conferida.',flush=True)
+        return button
+
+    def button(self,caption,nodes=None):
+        if nodes is None: nodes=self.screen('conferência final')
+        checked_caption(nodes,caption)
         return unique(find(nodes,['compartilhar','share','compartilhar reel','share reel']),'compartilhar')
     def confirm(self,marker):
         # Nunca confirme pela prévia ou pelo simples toque em Compartilhar.

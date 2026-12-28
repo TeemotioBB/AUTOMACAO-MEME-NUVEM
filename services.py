@@ -265,10 +265,13 @@ class Phone:
         user=match[1] if match else '0'
         self._media_user=' --user '+user
         path='/storage/emulated/'+user+'/Download/'+name
+        # A capa de Recentes já está no aparelho e não requer transferência.
+        no_cover_upload=(os.getenv('CAPA','NAO')=='NAO' or
+                   (os.getenv('CAPA')=='PRIMEIRA' and os.getenv('MODO')=='previa'))
         if scan_first and os.getenv('DOCUMENTOS_DIRETO')=='SIM':
             check(kind=='video' and os.getenv('MODO')=='previa' and os.getenv('REUSAR_MP4','').strip()==name
-                  and os.getenv('CAPA','NAO')=='NAO' and os.getenv('LIMPAR','NAO')=='NAO',
-                  'Documentos direto restrito à prévia do MP4 reutilizado, sem capa e sem limpeza')
+                  and no_cover_upload and os.getenv('LIMPAR','NAO')=='NAO',
+                  'Documentos direto restrito à prévia do MP4 reutilizado, sem capa do Drive e sem limpeza')
             print('Documentos | conferindo diretamente a cópia em Download.')
             uri=DOCUMENT_BASE+name
             try:
@@ -354,9 +357,9 @@ class Phone:
                 print('MediaStore | conexão caiu novamente. Encerrando consultas à galeria.')
 
             # Documentos pode abrir o arquivo sem depender do índice da galeria.
-            # Restrito aos testes do MP4 sem capa. Não serve para limpeza ou publicação.
+            # Restrito aos testes do MP4 sem capa do Drive. Não serve para limpeza ou publicação.
             if (kind=='video' and os.getenv('MODO') in ('galeria','previa')
-                    and os.getenv('CAPA','NAO')=='NAO' and os.getenv('LIMPAR','NAO')=='NAO'):
+                    and no_cover_upload and os.getenv('LIMPAR','NAO')=='NAO'):
                 print('Documentos | testando leitura do MP4 em Download.')
                 uri=DOCUMENT_BASE+name
                 try:
