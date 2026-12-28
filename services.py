@@ -81,11 +81,37 @@ def bridge(video,name):
             self.send_header('Content-Length',str(len(video)))
             self.send_header('Cache-Control','no-store')
             self.end_headers()
+            if name!='teste.mp4': print('Acesso à URL temporária',self.command)
             if self.command=='GET': self.wfile.write(video)
     with ThreadingHTTPServer(('',int(os.getenv('PORT','8080'))),Handler) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         try: yield 'https://'+host+path
         finally: server.shutdown()
+
+def probe():
+    # Verifica a rota com bytes aleatórios antes de gastar minutos de Android.
+    sample=secrets.token_bytes(32)
+    with bridge(sample,'teste.mp4') as url:
+        for i in range(3):
+            detail='conteúdo divergente'
+            try:
+                with urlopen(url,timeout=7) as reply:
+                    if reply.read(33)==sample:
+                        print('Domínio Railway acessível. Teste de download OK.')
+                        return
+            except OSError as e:
+                detail='HTTP '+str(getattr(e,'code','indisponível'))
+            if i<2: time.sleep(2)
+        raise RuntimeError('Teste do domínio falhou ('+detail+'). Confira domínio e porta 8080. Celular não iniciado.')
+
+def failure(op,r,values):
+    msg=str(r.get('msg') or r.get('message') or 'sem mensagem')
+    for secret in list(values.values())+[os.getenv(k) for k in ('PG_ID','PG_KEY','PHONE_ID','GOOGLE_REFRESH','GOOGLE_SECRET')]:
+        if secret: msg=msg.replace(str(secret),'[oculto]')
+    msg=re.sub(r'https?://\S+|[\w.+-]+@[\w.-]+|[\w-]{22,}|\d{6,}','[oculto]',msg)
+    rid=str(r.get('requestId',''))
+    if not re.fullmatch('[a-zA-Z0-9_-]{1,80}',rid): rid='indisponível'
+    return 'PhoneGrid '+op+' código '+str(r.get('code'))+' | '+ ' '.join(msg.split())[:160]+' | requestId '+rid
 
 class Phone:
     base='https://api.phonegrid.com'
@@ -96,7 +122,7 @@ class Phone:
         self.token=r['data']['access_token']
     def call(self,op,**data):
         r=api(self.base+'/cloudphone/'+op,{'id':self.id,**data},self.token)
-        check(r.get('code')==0,'PhoneGrid '+op+' código '+str(r.get('code')))
+        if r.get('code')!=0: raise RuntimeError(failure(op,r,data))
         return r.get('data')
     def shell(self,cmd):
         return (self.call('exeCommand',command=cmd) or '').strip()
@@ -104,6 +130,7 @@ class Phone:
     def session(self):
         info=self.call('info')
         check(str(info.get('envStatus'))=='2','Celular ocupado ou estado desconhecido. Esperado envStatus 2')
+        if os.getenv('MODO') in ('galeria','previa','publicar'): probe()
         try:
             self.call('powerOn')
             for _ in range(20):
@@ -117,19 +144,34 @@ class Phone:
             for i in range(3):
                 try:
                     self.call('powerOff')
+                    print('Desligamento solicitado ao PhoneGrid.')
                     break
                 except Exception:
                     if i==2: raise RuntimeError('URGENTE confira o desligamento no PhoneGrid')
                     time.sleep(2)
+            if os.getenv("MODO") in ("galeria","previa","publicar"): self.confirm_off()
+    def confirm_off(self):
+        for _ in range(5):
+            time.sleep(2)
+            try:
+                if str(self.call('info').get('envStatus'))=='2':
+                    print('Desligamento confirmado. envStatus 2')
+                    break
+            except Exception: pass
+        else: print('ATENÇÃO desligamento não confirmado. Confira agora no PhoneGrid.')
     def transfer(self,video,name,digest):
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.(mp4|png)',name),'Nome inválido')
         image=name.endswith('.png')
-        folder='/Pictures' if image else '/Movies'
+        folder='/Download'
         base='content://media/external/'+('images' if image else 'video')+'/media'
         path='/sdcard'+folder+'/'+name
         if not image: self.path=path
         with bridge(video,name) as url:
-            self.call('uploadFile',id=str(self.id),url=url,uploadDest=folder)
+            print('Enviando para /Download',len(video),'bytes')
+            result=self.call('uploadFile',id=str(self.id),url=url,uploadDest=folder)
+            if isinstance(result,dict):
+                check(str(result.get('status'))!='2','PhoneGrid informou falha de transferência (status 2)')
+            print('Solicitação aceita. Conferindo arquivo no Android.')
             for _ in range(24):
                 time.sleep(4)
                 if self.shell('md5sum '+path+' 2>/dev/null || true').startswith(digest+' '): break
@@ -144,7 +186,7 @@ class Phone:
     def clean(self,uri,digest,name=None):
         if name:
             check(re.fullmatch(r'meme_[a-f0-9]{16}\.png',name),'Capa inválida')
-            self.path='/sdcard/Pictures/'+name
+            self.path='/sdcard/Download/'+name
         kind='images' if name else 'video'
 
         check(self.shell('md5sum '+self.path).startswith(digest+' '),'Vídeo local mudou')
