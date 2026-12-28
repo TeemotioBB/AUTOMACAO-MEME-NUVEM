@@ -36,6 +36,9 @@ def run(db,drive,phone,mode,day):
     if mode=='publicar':
         check(env('AUTORIZAR')=='PUBLICAR @'+user,'Confirme o perfil em AUTORIZAR')
     reuse=os.getenv('REUSAR_MP4','').strip() if mode in ('galeria','previa') else ''
+    if os.getenv('DOCUMENTOS_DIRETO')=='SIM':
+        check(mode=='previa' and reuse and not cover and os.getenv('LIMPAR','NAO')=='NAO',
+              'DOCUMENTOS_DIRETO exige previa com REUSAR_MP4, sem capa e sem limpeza')
     if reuse:
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',reuse),'Confira REUSAR_MP4')
         name=reuse
@@ -47,7 +50,7 @@ def run(db,drive,phone,mode,day):
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
-    print('V2.5 | Iniciando sessão do PhoneGrid.')
+    print('V2.6 | Iniciando sessão do PhoneGrid.')
     with phone.session():
         if reuse:
             uri=phone.reuse(name,f['md5Checksum'])
@@ -98,7 +101,7 @@ def main():
     check(mode in ('diagnostico','galeria','previa','publicar'),'MODO inválido')
     now=datetime.datetime.now(ZoneInfo('America/Sao_Paulo'))
     day=slot(now)
-    for flag in ('CAPA','LIMPAR'):
+    for flag in ('CAPA','LIMPAR','DOCUMENTOS_DIRETO'):
         check(os.getenv(flag,'NAO') in ('SIM','NAO'),'Confira '+flag)
     if mode in ('galeria','previa','publicar'):
         check(os.path.ismount('/data') and os.path.isdir('/data'),'Monte o volume persistente em /data antes do teste')

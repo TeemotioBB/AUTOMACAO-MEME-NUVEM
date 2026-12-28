@@ -265,6 +265,17 @@ class Phone:
         user=match[1] if match else '0'
         self._media_user=' --user '+user
         path='/storage/emulated/'+user+'/Download/'+name
+        if scan_first and os.getenv('DOCUMENTOS_DIRETO')=='SIM':
+            check(kind=='video' and os.getenv('MODO')=='previa' and os.getenv('REUSAR_MP4','').strip()==name
+                  and os.getenv('CAPA','NAO')=='NAO' and os.getenv('LIMPAR','NAO')=='NAO',
+                  'Documentos direto restrito à prévia do MP4 reutilizado, sem capa e sem limpeza')
+            print('Documentos | conferindo diretamente a cópia em Download.')
+            uri=DOCUMENT_BASE+name
+            try:
+                if self._verify_uri(uri,digest): return uri
+            except MediaDisconnected:
+                pass
+            raise RuntimeError('Falha ao ler o vídeo por Documentos. '+', '.join(sorted(self._media_errors)))
         bases=[f'content://media/{vol}/{kind}/media' for vol in ('external','external_primary')]
 
         def lookup(base):
