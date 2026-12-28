@@ -42,14 +42,15 @@ def run(db,drive,phone,mode,day):
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
-    phone.stage(video,name)
-    if cover: phone.stage(cover,name.replace('.mp4','.png'))
+    print('V2.2 | Iniciando sessão do PhoneGrid.')
     with phone.session():
+        phone.stage(video,name)
         uri=phone.transfer(video,name,f['md5Checksum'])
         cover_name=None
         if cover:
             cover_name=name.replace('.mp4','.png')
             digest=hashlib.md5(cover).hexdigest()
+            phone.stage(cover,cover_name)
             cover_uri=phone.transfer(cover,cover_name,digest)
         print('Galeria confirmada')
         if mode=='galeria': return

@@ -91,6 +91,7 @@ class Phone:
     def session(self):
         info=self.call('info')
         check(str(info.get('envStatus'))=='2','Celular ocupado ou estado desconhecido. Esperado envStatus 2')
+        started=time.monotonic()
         try:
             self.call('powerOn')
             for _ in range(20):
@@ -110,6 +111,7 @@ class Phone:
                     if i==2: raise RuntimeError('URGENTE confira o desligamento no PhoneGrid')
                     time.sleep(2)
             if os.getenv("MODO") in ("galeria","previa","publicar"): self.confirm_off()
+            print("Tempo entre pedido de início e verificação final (s)",round(time.monotonic()-started,1))
     def confirm_off(self):
         for _ in range(5):
             time.sleep(2)
@@ -121,7 +123,7 @@ class Phone:
         else: print('ATENÇÃO desligamento não confirmado. Confira agora no PhoneGrid.')
     def stage(self,video,name):
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.(mp4|png)',name),'Nome inválido')
-        print('Preparando arquivo temporário no PhoneGrid antes de ligar o aparelho.')
+        print('Android pronto. Solicitando URL temporária ao PhoneGrid.')
         result=self.call('uploadUrl',fileName=name)
         url=(result or {}).get('presignedUrl','')
         parsed=urlsplit(url)
