@@ -56,7 +56,7 @@ class Instagram:
         return nodes
     def prepare(self,uri,caption,cover_name=None):
         self.profile()
-        check(re.fullmatch(r'content://media/external/video/media/\d+',uri),'Vídeo inválido')
+        check(re.fullmatch(r'content://media/external(?:_primary)?/video/media/\d+',uri),'Vídeo inválido')
         encoded=base64.b64encode(caption.encode()).decode()
         extra=' --es android.intent.extra.TEXT "$(echo '+encoded+' | base64 -d)"'
         self.shell('am start -a android.intent.action.SEND -t video/mp4 --eu android.intent.extra.STREAM '+uri+' --grant-read-uri-permission -p '+APP+extra)

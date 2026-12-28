@@ -74,8 +74,28 @@ def failure(op,r,values):
     if not re.fullmatch('[a-zA-Z0-9_-]{1,80}',rid): rid='indisponível'
     return 'PhoneGrid '+op+' código '+str(r.get('code'))+' | '+ ' '.join(msg.split())[:160]+' | requestId '+rid
 
+def media_error(out):
+    """Identifica falhas do comando content, inclusive quando ele termina com código zero."""
+    if not out: return 'resposta vazia do Android'
+    if re.search(r'SecurityException|permission deni|not allowed to access',out,re.I):
+        permission=re.search(r'android\.permission\.([A-Z_]+)',out)
+        return 'permissão negada'+(' ('+permission[1]+')' if permission else '')
+    if re.search(r'could not find provider|unknown authority|failed to find provider',out,re.I):
+        return 'provedor de mídia indisponível'
+    if re.search(r'unknown uri|unknown volume|volume .+ not found',out,re.I):
+        return 'volume ou coleção indisponível'
+    if re.search(r'no such column|invalid column|syntax error',out,re.I):
+        return 'coluna ou filtro incompatível'
+    if re.search(r'\[ERROR\]|content: (?:inaccessible|not found)|unknown option',out,re.I):
+        return 'comando content incompatível'
+    exc=re.search(r'\b([A-Za-z]{1,55}Exception)\b',out)
+    if exc: return exc[1]
+    if re.search(r'error while|error:|exception\b',out,re.I):
+        return 'erro do provedor de mídia'
+
 class Phone:
     base='https://api.phonegrid.com'
+    _media_user=' --user 0'
     def __init__(self):
         self.id=int(env('PHONE_ID'))
         r=api(self.base+'/oauth2/token',dict(client_id=env('PG_ID'),client_secret=env('PG_KEY'),grant_type='client_credentials'))
@@ -141,7 +161,6 @@ class Phone:
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.(mp4|png)',name),'Nome inválido')
         image=name.endswith('.png')
         folder='/Download'
-        base='content://media/external/'+('images' if image else 'video')+'/media'
         path='/sdcard'+folder+'/'+name
         if not image: self.path=path
         url=self.staged.pop(name)
@@ -165,47 +184,109 @@ class Phone:
         print('Cópia anterior conferida. Sem novo envio.')
         return self.gallery(name,digest)
 
+    def _media_command(self,operation,command):
+        """Retorna só respostas válidas. Nunca registra a saída bruta do aparelho."""
+        try:
+            out=self.shell(command)
+        except (RuntimeError,OSError) as exc:
+            code=re.search(r'exeCommand código (\d+)',str(exc))
+            reason='falha no exeCommand'+(' '+code[1] if code else '')
+        else:
+            reason=media_error(out)
+            if not reason: return out
+        self._media_errors.add(reason)
+        print('MediaStore |',operation,'|',reason,flush=True)
+        return None
+
+    def _media_query(self,collection,name):
+        # O nome já foi validado. A seleção acontece no provedor, sem listar a galeria.
+        label=collection.removeprefix('content://media/')
+        out=self._media_command(label,
+            f'content query --uri {collection}{self._media_user} '
+            f'''--projection _id:_display_name --where "_display_name='{name}'" 2>&1''')
+        if out is None: return None
+        ids=set()
+        for line in out.splitlines():
+            if not re.search(r'_display_name\s*=\s*'+re.escape(name)+r'(?=,|\s*$)',line): continue
+            match=re.search(r'\b_id\s*=\s*(\d+)\b',line)
+            if match: ids.add(match[1])
+        check(len(ids)<=1,'Mais de um registro para o mesmo nome. Confira a galeria.')
+        if not ids:
+            print('MediaStore |',label,'| sem correspondência exata')
+        return next(iter(ids),None)
+
+    def _verify_uri(self,uri,digest):
+        # Os bytes ficam no Android. Somente a soma e possíveis erros voltam ao serviço.
+        out=self._media_command('leitura da URI',
+            f'(content read --uri {uri}{self._media_user} | md5sum) 2>&1')
+        if out is None: return False
+        match=re.fullmatch(r'([a-fA-F0-9]{32})(?:\s+-)?',out)
+        if not match or match[1].lower()==hashlib.md5(b'').hexdigest():
+            self._media_errors.add('leitura vazia ou inválida')
+            print('MediaStore | a URI não devolveu conteúdo verificável')
+            return False
+        check(match[1].lower()==digest,'O conteúdo da URI difere do arquivo esperado. Confira a galeria.')
+        print('Registro de mídia confirmado por conteúdo.')
+        return True
+
     def gallery(self,name,digest):
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.(mp4|png)',name),'Nome inválido')
-        path='/storage/emulated/0/Download/'+name
+        check(re.fullmatch('[a-f0-9]{32}',digest),'MD5 inválido')
         kind='images' if name.endswith('.png') else 'video'
-        root='content://media/external/'
-        base=root+kind+'/media'
-        def query(collection):
-            # Filtra no aparelho para não registrar dados dos outros arquivos.
-            out=self.shell('content query --uri '+collection+' --projection _id:_display_name 2>&1 | grep -iF -e '+name+' -e Exception -e "Error while" -e "Permission Denial" || true')
-            if re.search('exception|permission denial|error while',out,re.I):
-                print('Consulta recusada ou indisponível em',collection.rsplit('/',1)[-1])
-            ids=set()
-            for line in out.splitlines():
-                if not re.search(r'_display_name\s*=\s*'+re.escape(name)+r'(?=,|\s*$)',line): continue
-                match=re.search(r'\b_id\s*=\s*(\d+)\b',line)
-                if match: ids.add(match[1])
-            check(len(ids)<=1,'Mais de um registro para o mesmo nome. Confira a galeria.')
-            return next(iter(ids),None)
-        for i in range(3):
-            if i==1:
-                print('Solicitando indexação pelo caminho completo.')
-                self.shell('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://'+path)
-                time.sleep(2)
-            if i==2:
-                print('Tentando varredura individual pelo MediaStore.')
-                try: self.shell('content call --uri content://media --method scan_file --arg '+path+' 2>&1 || true')
-                except RuntimeError: print('Varredura individual indisponível.')
-                time.sleep(3)
-            row=query(base)
+        self._media_errors=set()
+        try:
+            real=self.shell('readlink -f /sdcard/Download/'+name+' 2>/dev/null || true')
+        except (RuntimeError,OSError):
+            real=''
+        match=re.fullmatch(r'/storage/emulated/(\d+)/Download/'+re.escape(name),real)
+        user=match[1] if match else '0'
+        self._media_user=' --user '+user
+        path='/storage/emulated/'+user+'/Download/'+name
+        bases=[f'content://media/{vol}/{kind}/media' for vol in ('external','external_primary')]
+
+        def lookup(base):
+            row=self._media_query(base,name)
             if row:
                 uri=base+'/'+row
-                verified=self.shell('content read --uri '+uri+' 2>/dev/null | md5sum')
-                if verified.startswith(digest+' '):
-                    print('Registro de mídia confirmado por conteúdo.')
-                    return uri
-                details=self.shell('content query --uri '+uri+' --projection _data')
-                if re.search(r'_data='+re.escape(path)+r'(?=,|\s*$)',details): return uri
-                raise RuntimeError('Registro encontrado, mas a leitura e o caminho não confirmaram o arquivo.')
-        for key in ('downloads','file'):
-            print('Registro em '+key, 'encontrado' if query(root+key) else 'ausente ou inacessível')
-        raise RuntimeError('Arquivo íntegro no Android, sem registro único na coleção '+kind+'.')
+                if self._verify_uri(uri,digest): return uri
+
+        # Se o arquivo já está indexado, evite uma nova varredura.
+        uri=lookup(bases[0])
+        if uri: return uri
+        print('Solicitando indexação individual pelo MediaStore.')
+        scan=self._media_command('scan_file',
+            f'content call --uri content://media{self._media_user} --method scan_file --arg {path} 2>&1')
+        if scan:
+            # O MediaProvider pode devolver o endereço diretamente em EXTRA_STREAM.
+            hits=set(re.findall(r'content://media/(external(?:_primary)?)/('+
+                kind+r'/media|file|downloads)/(\d+)(?=[\s}\],]|$)',scan))
+            check(len(hits)<=1,'A indexação retornou vários endereços. Confira a galeria.')
+            if hits:
+                volume,collection,row=hits.pop()
+                print('MediaStore | scan_file retornou',volume+'/'+collection)
+                # Um ID de Files/Downloads é só uma pista. Teste sempre a URI tipada.
+                uri=f'content://media/{volume}/{kind}/media/{row}'
+                if self._verify_uri(uri,digest): return uri
+            else:
+                print('MediaStore | scan_file sem URI compatível')
+        print('Solicitando indexação pelo caminho completo.')
+        self._media_command('indexação por broadcast',
+            'am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://'+path+' 2>&1')
+        for delay in (2,4):
+            time.sleep(delay)
+            for base in bases:
+                uri=lookup(base)
+                if uri: return uri
+            if any('permissão' in reason for reason in self._media_errors): break
+        for key in ('file','downloads'):
+            row=self._media_query('content://media/external/'+key,name)
+            if row:
+                uri=bases[0]+'/'+row
+                if self._verify_uri(uri,digest): return uri
+        if self._media_errors:
+            raise RuntimeError('Arquivo íntegro, mas sem URI de mídia verificada. '+', '.join(sorted(self._media_errors)))
+        raise RuntimeError('Arquivo íntegro, sem registro na coleção '+kind+'. Confira a indexação e o formato da mídia.')
+
     def clean(self,uri,digest,name=None):
         if name:
             check(re.fullmatch(r'meme_[a-f0-9]{16}\.png',name),'Capa inválida')
@@ -213,7 +294,9 @@ class Phone:
         kind='images' if name else 'video'
 
         check(self.shell('md5sum '+self.path).startswith(digest+' '),'Vídeo local mudou')
-        check(re.fullmatch('content://media/external/'+kind+'/media/[0-9]+',uri),'URI inválida')
-        check(self.path.split('/')[-1] in self.shell('content query --uri '+uri+' --projection _display_name'),'Galeria mudou')
-        self.shell('content delete --uri '+uri)
+        check(re.fullmatch('content://media/external(?:_primary)?/'+kind+'/media/[0-9]+',uri),'URI inválida')
+        expected=self.path.split('/')[-1]
+        row=self.shell('content query --uri '+uri+self._media_user+' --projection _display_name 2>&1')
+        check(not media_error(row) and re.search(r'_display_name\s*=\s*'+re.escape(expected)+r'\s*$',row),'Galeria mudou')
+        self.shell('content delete --uri '+uri+self._media_user)
         check(self.shell('test ! -e '+self.path+' && echo ok')=='ok','Confira a limpeza local')
