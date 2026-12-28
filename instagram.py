@@ -1,8 +1,8 @@
 import base64
 """Adaptador experimental para a interface Android em português ou inglês."""
-import time, re
+import time, re, os
 import xml.etree.ElementTree as ET
-from services import check
+from services import check, is_video_document
 
 APP='com.instagram.android'
 
@@ -55,11 +55,16 @@ class Instagram:
             nodes=choose(nodes,['concluir','concluído','pronto','done'],'concluir capa')
         return nodes
     def prepare(self,uri,caption,cover_name=None):
+        if is_video_document(uri):
+            check(os.getenv('MODO')=='previa' and not cover_name,'Documento permitido só em prévia sem capa')
+        else:
+            check(re.fullmatch(r'content://media/external(?:_primary)?/video/media/\d+',uri),'Vídeo inválido')
         self.profile()
-        check(re.fullmatch(r'content://media/external(?:_primary)?/video/media/\d+',uri),'Vídeo inválido')
         encoded=base64.b64encode(caption.encode()).decode()
         extra=' --es android.intent.extra.TEXT "$(echo '+encoded+' | base64 -d)"'
-        self.shell('am start -a android.intent.action.SEND -t video/mp4 --eu android.intent.extra.STREAM '+uri+' --grant-read-uri-permission -p '+APP+extra)
+        result=self.shell('am start -a android.intent.action.SEND -t video/mp4 --eu android.intent.extra.STREAM '+uri+' --grant-read-uri-permission -p '+APP+extra+' 2>&1')
+        check(not re.search(r'exception|permission denial|error:|error type',result,re.I),
+              'O Android recusou a abertura do vídeo no Instagram.')
         reel=False
         for _ in range(6):
             nodes=self.screen()

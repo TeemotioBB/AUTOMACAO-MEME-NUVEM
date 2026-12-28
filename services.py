@@ -74,9 +74,21 @@ def failure(op,r,values):
     if not re.fullmatch('[a-zA-Z0-9_-]{1,80}',rid): rid='indisponível'
     return 'PhoneGrid '+op+' código '+str(r.get('code'))+' | '+ ' '.join(msg.split())[:160]+' | requestId '+rid
 
+class MediaDisconnected(RuntimeError):
+    """O Android perdeu a conexão Binder durante uma operação de mídia."""
+    uri=None
+
+DOCUMENT_BASE='content://com.android.externalstorage.documents/document/primary%3ADownload%2F'
+
+def is_video_document(uri):
+    return isinstance(uri,str) and bool(re.fullmatch(
+        re.escape(DOCUMENT_BASE)+r'meme_[a-f0-9]{16}\.mp4',uri))
+
 def media_error(out):
     """Identifica falhas do comando content, inclusive quando ele termina com código zero."""
     if not out: return 'resposta vazia do Android'
+    if re.search(r'\bDeadObjectException\b',out):
+        return 'DeadObjectException'
     if re.search(r'SecurityException|permission deni|not allowed to access',out,re.I):
         permission=re.search(r'android\.permission\.([A-Z_]+)',out)
         return 'permissão negada'+(' ('+permission[1]+')' if permission else '')
@@ -182,7 +194,7 @@ class Phone:
         out=self.shell('md5sum '+self.path+' 2>/dev/null || true')
         check(out.startswith(digest+' '),'Cópia ausente ou diferente do MP4 do Drive. Nenhum reenvio.')
         print('Cópia anterior conferida. Sem novo envio.')
-        return self.gallery(name,digest)
+        return self.gallery(name,digest,scan_first=True)
 
     def _media_command(self,operation,command):
         """Retorna só respostas válidas. Nunca registra a saída bruta do aparelho."""
@@ -191,11 +203,14 @@ class Phone:
         except (RuntimeError,OSError) as exc:
             code=re.search(r'exeCommand código (\d+)',str(exc))
             reason='falha no exeCommand'+(' '+code[1] if code else '')
+            if 'DeadObjectException' in str(exc): reason='DeadObjectException'
         else:
             reason=media_error(out)
             if not reason: return out
         self._media_errors.add(reason)
         print('MediaStore |',operation,'|',reason,flush=True)
+        if reason=='DeadObjectException':
+            raise MediaDisconnected(reason)
         return None
 
     def _media_query(self,collection,name):
@@ -217,8 +232,13 @@ class Phone:
 
     def _verify_uri(self,uri,digest):
         # Os bytes ficam no Android. Somente a soma e possíveis erros voltam ao serviço.
-        out=self._media_command('leitura da URI',
-            f'(content read --uri {uri}{self._media_user} | md5sum) 2>&1')
+        document=is_video_document(uri)
+        try:
+            out=self._media_command('leitura por Documentos' if document else 'leitura da URI',
+                f'(content read --uri {uri}{self._media_user} | md5sum) 2>&1')
+        except MediaDisconnected as exc:
+            exc.uri=uri
+            raise
         if out is None: return False
         match=re.fullmatch(r'([a-fA-F0-9]{32})(?:\s+-)?',out)
         if not match or match[1].lower()==hashlib.md5(b'').hexdigest():
@@ -226,10 +246,13 @@ class Phone:
             print('MediaStore | a URI não devolveu conteúdo verificável')
             return False
         check(match[1].lower()==digest,'O conteúdo da URI difere do arquivo esperado. Confira a galeria.')
-        print('Registro de mídia confirmado por conteúdo.')
+        if document:
+            print('Documentos | MP4 confirmado por conteúdo.')
+        else:
+            print('Registro de mídia confirmado por conteúdo.')
         return True
 
-    def gallery(self,name,digest):
+    def gallery(self,name,digest,scan_first=False):
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.(mp4|png)',name),'Nome inválido')
         check(re.fullmatch('[a-f0-9]{32}',digest),'MD5 inválido')
         kind='images' if name.endswith('.png') else 'video'
@@ -250,39 +273,88 @@ class Phone:
                 uri=base+'/'+row
                 if self._verify_uri(uri,digest): return uri
 
-        # Se o arquivo já está indexado, evite uma nova varredura.
-        uri=lookup(bases[0])
-        if uri: return uri
-        print('Solicitando indexação individual pelo MediaStore.')
-        scan=self._media_command('scan_file',
-            f'content call --uri content://media{self._media_user} --method scan_file --arg {path} 2>&1')
-        if scan:
-            # O MediaProvider pode devolver o endereço diretamente em EXTRA_STREAM.
+        def scan_file():
+            print('Solicitando indexação individual pelo MediaStore.')
+            scan=self._media_command('scan_file',
+                f'content call --uri content://media{self._media_user} --method scan_file --arg {path} 2>&1')
+            if not scan: return None
+            # Só reaproveite o volume e o ID numérico. Ignore parâmetros da resposta.
             hits=set(re.findall(r'content://media/(external(?:_primary)?)/('+
-                kind+r'/media|file|downloads)/(\d+)(?=[\s}\],]|$)',scan))
+                kind+r'/media|file|downloads)/(\d+)(?=[?\s}\],]|$)',scan))
             check(len(hits)<=1,'A indexação retornou vários endereços. Confira a galeria.')
-            if hits:
-                volume,collection,row=hits.pop()
-                print('MediaStore | scan_file retornou',volume+'/'+collection)
-                # Um ID de Files/Downloads é só uma pista. Teste sempre a URI tipada.
-                uri=f'content://media/{volume}/{kind}/media/{row}'
-                if self._verify_uri(uri,digest): return uri
-            else:
-                print('MediaStore | scan_file sem URI compatível')
-        print('Solicitando indexação pelo caminho completo.')
-        self._media_command('indexação por broadcast',
-            'am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://'+path+' 2>&1')
-        for delay in (2,4):
-            time.sleep(delay)
-            for base in bases:
-                uri=lookup(base)
+            if not hits:
+                if re.search(r'(?:STREAM|Result:)\s*=?\s*null\b',scan,re.I):
+                    detail='resultado nulo'
+                elif 'ParcelledData' in scan:
+                    detail='resposta não decodificada pelo Android'
+                elif 'content://' in scan:
+                    detail='endereço de mídia incompatível'
+                else:
+                    detail='sem URI reconhecível'
+                print('MediaStore | scan_file |',detail)
+                return None
+            volume,collection,row=hits.pop()
+            print('MediaStore | scan_file retornou',volume+'/'+collection)
+            # Um ID de Files/Downloads é só uma pista. Teste sempre a URI tipada.
+            uri=f'content://media/{volume}/{kind}/media/{row}'
+            if self._verify_uri(uri,digest): return uri
+
+        # Para reuso, peça a URI antes da consulta que falhou na sessão anterior.
+        scanned=False
+        try:
+            if not scan_first:
+                uri=lookup(bases[0])
                 if uri: return uri
-            if any('permissão' in reason for reason in self._media_errors): break
-        for key in ('file','downloads'):
-            row=self._media_query('content://media/external/'+key,name)
-            if row:
-                uri=bases[0]+'/'+row
-                if self._verify_uri(uri,digest): return uri
+            scanned=True
+            uri=scan_file()
+            if uri: return uri
+            if scan_first:
+                uri=lookup(bases[0])
+                if uri: return uri
+            print('Solicitando indexação pelo caminho completo.')
+            self._media_command('indexação por broadcast',
+                'am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://'+path+' 2>&1')
+            for delay in (2,4):
+                time.sleep(delay)
+                for base in bases:
+                    uri=lookup(base)
+                    if uri: return uri
+                if any('permissão' in reason for reason in self._media_errors): break
+            for key in ('file','downloads'):
+                row=self._media_query('content://media/external/'+key,name)
+                if row:
+                    uri=bases[0]+'/'+row
+                    if self._verify_uri(uri,digest): return uri
+        except MediaDisconnected as lost:
+            # Todas as coleções acima usam o mesmo provedor. Uma única recuperação
+            # com um novo cliente, sem religar o aparelho nem repetir o upload.
+            print('MediaStore | conexão perdida. Nova tentativa em 3 segundos.',flush=True)
+            time.sleep(3)
+            try:
+                if lost.uri:
+                    if self._verify_uri(lost.uri,digest): return lost.uri
+                else:
+                    if not scanned:
+                        uri=scan_file()
+                        if uri: return uri
+                    uri=lookup(bases[1])
+                    if uri: return uri
+            except MediaDisconnected:
+                print('MediaStore | conexão caiu novamente. Encerrando consultas à galeria.')
+
+            # Documentos pode abrir o arquivo sem depender do índice da galeria.
+            # Restrito aos testes do MP4 sem capa. Não serve para limpeza ou publicação.
+            if (kind=='video' and os.getenv('MODO') in ('galeria','previa')
+                    and os.getenv('CAPA','NAO')=='NAO' and os.getenv('LIMPAR','NAO')=='NAO'):
+                print('Documentos | testando leitura do MP4 em Download.')
+                uri=DOCUMENT_BASE+name
+                try:
+                    if self._verify_uri(uri,digest): return uri
+                except MediaDisconnected:
+                    print('Documentos | conexão indisponível.')
+            raise RuntimeError('Arquivo íntegro, sem URI verificada. '+
+                               ', '.join(sorted(self._media_errors))+
+                               '. Confira o serviço de mídia com o suporte do PhoneGrid.') from None
         if self._media_errors:
             raise RuntimeError('Arquivo íntegro, mas sem URI de mídia verificada. '+', '.join(sorted(self._media_errors)))
         raise RuntimeError('Arquivo íntegro, sem registro na coleção '+kind+'. Confira a indexação e o formato da mídia.')

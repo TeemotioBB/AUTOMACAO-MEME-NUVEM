@@ -3,7 +3,7 @@ from ajustes import assets,slot
 import os, time, re, sqlite3, secrets, datetime, sys, fcntl
 from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
-from services import Drive,Phone,env,check
+from services import Drive,Phone,env,check,is_video_document
 from instagram import Instagram
 
 def reserve(db,mode):
@@ -47,20 +47,27 @@ def run(db,drive,phone,mode,day):
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
-    print('V2.4 | Iniciando sessão do PhoneGrid.')
+    print('V2.5 | Iniciando sessão do PhoneGrid.')
     with phone.session():
         if reuse:
             uri=phone.reuse(name,f['md5Checksum'])
         else:
             phone.stage(video,name)
             uri=phone.transfer(video,name,f['md5Checksum'])
+        document=is_video_document(uri)
+        if document:
+            check(mode in ('galeria','previa') and not cover and os.getenv('LIMPAR','NAO')=='NAO',
+                  'Documentos disponível apenas em testes sem capa e sem limpeza.')
         cover_name=None
         if cover:
             cover_name=name.replace('.mp4','.png')
             digest=hashlib.md5(cover).hexdigest()
             phone.stage(cover,cover_name)
             cover_uri=phone.transfer(cover,cover_name,digest)
-        print('Galeria confirmada')
+        if document:
+            print('Acesso por Documentos confirmado. Galeria sem confirmação.')
+        else:
+            print('Galeria confirmada')
         if mode=='galeria': return
         app=Instagram(phone,user)
         app.prepare(uri,caption,cover_name)
