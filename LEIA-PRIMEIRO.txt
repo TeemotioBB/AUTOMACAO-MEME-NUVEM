@@ -1,6 +1,6 @@
-MEME PILOTO 2.11
+MEME PILOTO 2.12
 
-Se já usa a V2.10, preserve o volume e os segredos. Atualize main.py e instagram.py com MODO=pausa. Use um TESTE_ID inédito, por exemplo previa-v211-01. Siga “Prévia depois de confirmar o MP4 por Documentos” no README.md. O teste pela pasta Downloads usa VIA_PLAYER=SIM, VIA_DOWNLOADS=SIM e IA_TELA=NAO e não precisa de chave da OpenAI.
+Se já usa a V2.11, preserve o volume e os segredos. Atualize main.py e instagram.py com MODO=pausa. Use um TESTE_ID inédito, por exemplo previa-v212-01. Siga “Prévia depois de confirmar o MP4 por Documentos” no README.md. O teste pela pasta Downloads usa VIA_PLAYER=SIM, VIA_DOWNLOADS=SIM e IA_TELA=NAO e não precisa de chave da OpenAI.
 
 1. Abra README.md para consultar o passo a passo completo.
 2. No GitHub privado, envie o conteúdo extraído com Dockerfile e railway.toml na raiz.

@@ -1,4 +1,4 @@
-# Meme Piloto 2.11 • Railway + PhoneGrid • 19h de Brasília
+# Meme Piloto 2.12 • Railway + PhoneGrid • 19h de Brasília
 
 Esta versão experimental usa o Android do PhoneGrid e uma conta pessoal já conectada. A IA é opcional, vem desligada e só pode ser usada na prévia. O piloto funciona sem a API da Meta. O computador só participa da configuração inicial. O Instagram pode restringir automações não autorizadas. Verifique os termos antes do uso. O caminho pelo player ainda precisa ser validado no seu aparelho. O adaptador depende dos botões e das permissões do app e pode precisar de ajustes.
 
@@ -45,7 +45,7 @@ Para testar a cópia que já está em Download, atualize o serviço em `MODO=pau
 
 ```dotenv
 MODO=galeria
-TESTE_ID=galeria-v211-01
+TESTE_ID=galeria-v212-01
 REUSAR_MP4=meme_b180403edc7ac960.mp4
 CAPA=NAO
 AUTORIZAR=NAO
@@ -54,7 +54,7 @@ LIMPAR=NAO
 
 Execute uma vez. O primeiro MP4 disponível no Drive deve continuar sendo o mesmo. Se a cópia estiver ausente ou diferente, o teste para sem reenviar o vídeo. Em `galeria`, o piloto não abre o Instagram. Ao terminar, volte a `MODO=pausa`. Se faltar `Desligamento confirmado`, confira o painel do PhoneGrid imediatamente.
 
-### Como interpretar o teste da V2.11
+### Como interpretar o teste da V2.12
 
 Na reutilização, o piloto solicita a indexação individual antes de consultar a coleção. Se o Android retornar `DeadObjectException`, a conexão com o serviço foi interrompida. O piloto espera três segundos e tenta recuperar o acesso uma vez. Se a leitura de um endereço conhecido foi interrompida, ele tenta ler o mesmo endereço de novo. Cada endereço aceito precisa devolver conteúdo com o mesmo MD5 do arquivo no Drive.
 
@@ -70,11 +70,11 @@ Se as quedas persistirem, informe ao suporte que o comando `content query` execu
 
 ### Prévia depois de confirmar o MP4 por Documentos
 
-Para atualizar da V2.10, preserve o volume e as credenciais. Use `MODO=pausa` e substitua `instagram.py` e `main.py` juntos. A atualização também inclui os testes de Downloads e os guias. Se já conferiu o MP4 por Documentos, não precisa repetir o teste da galeria. Depois do deploy, deixe o telefone desligado e aplique as variáveis a seguir. Use o nome exato do MP4 que já foi conferido no aparelho e um identificador de teste inédito.
+Para atualizar da V2.11, preserve o volume e as credenciais. Use `MODO=pausa` e substitua `instagram.py` e `main.py` juntos. A atualização também inclui os testes do menu e os guias. Se já conferiu o MP4 por Documentos, não precisa repetir o teste da galeria. Depois do deploy, deixe o telefone desligado e aplique as variáveis a seguir. Use o nome exato do MP4 que já foi conferido no aparelho e um identificador de teste inédito.
 
 ```dotenv
 MODO=previa
-TESTE_ID=previa-v211-01
+TESTE_ID=previa-v212-01
 REUSAR_MP4=meme_b180403edc7ac960.mp4
 DOCUMENTOS_DIRETO=SIM
 VIA_PLAYER=SIM
@@ -94,12 +94,12 @@ Execute uma vez. O piloto confere o MP4 local e o conteúdo lido por Documentos 
 
 O log “MP4 confirmado por conteúdo” confirma que o comando de leitura do Android recebeu os bytes esperados. O player ainda precisa abrir e decodificar o arquivo. Se ele mostrou um erro de reprodução, o log sozinho não distingue uma falha ao acessar o endereço de uma incompatibilidade de vídeo ou áudio.
 
-A V2.11 oferece a opção `VIA_DOWNLOADS=SIM` para repetir o caminho manual pelo app Arquivos. O padrão continua `NAO`. Ative a opção somente com a configuração de prévia acima. Ela não usa IA. Não é necessário reenviar o vídeo, mudar permissões nem redefinir a fila.
+Use a opção `VIA_DOWNLOADS=SIM` para repetir o caminho manual pelo app Arquivos. O padrão continua `NAO`. Ative a opção somente com a configuração de prévia acima. Ela não usa IA. Não é necessário reenviar o vídeo, mudar permissões nem redefinir a fila.
 
 Com `VIA_DOWNLOADS=SIM`, o piloto procura o nome completo do MP4 no app Arquivos do Android (DocumentsUI). O nome pode estar abreviado visualmente, desde que o Android forneça o texto completo na leitura da tela. Se houver um único título correspondente na pasta Downloads, o piloto toca nele. Se o nome estiver incompleto, houver mais de uma correspondência ou surgir outro aplicativo, o teste para. Com `VIA_DOWNLOADS=NAO` e `VIA_PLAYER=SIM`, o piloto usa a abertura direta da V2.10.
 
 1. Depois de conferir o perfil e abrir o MP4, o piloto tenta pausar o vídeo no Gallery3D. Se os controles estiverem ocultos, procura o centro do vídeo e confere se MovieActivity continua em foco. Envia um toque, pede a pausa e captura os controles na mesma chamada ao Android. Uma nova leitura da mesma etapa não repete o toque.
-2. Se o atalho indicar Reels, o piloto tenta usá-lo. Se o atalho estiver ausente ou apontar para outro app, procura o menu de compartilhamento do player. Pode expandir “Ver tudo” e escolher Reels quando aparecer junto de Feed ou Stories. Se o player estiver indisponível, confira qual app abre o vídeo no aparelho.
+2. O piloto procura um atalho identificado como Reels. Se não houver, abre o menu e procura Reels na lista de destinos do Android ou junto de Feed ou Stories. Pode expandir “Ver tudo” uma vez. Se a lista nativa permitir rolagem, pode rolar uma vez dentro dela. Se a leitura ainda mostrar o player, relê a tela uma vez sem repetir o toque.
 3. Se aparecer o feed, o piloto volta ao mesmo MP4 pelo player uma vez e procura novamente o atalho ou o menu. Se cair no feed pela segunda vez, o teste para. A aba Reels do feed não serve para compartilhar o MP4.
 4. No editor, o piloto usa as ferramentas visíveis para reconhecer a tela e toca uma única vez em “Avançar”. Não toca em “Editar vídeo”. Se já estiver em “Novo reel”, segue para a legenda.
 5. O piloto confere o conteúdo do campo “Escreva uma legenda e adicione hashtags...” e preenche a legenda se necessário. Interrompe o teste se houver texto divergente.
@@ -114,11 +114,17 @@ O registro `Instagram | perfil conferido. Abrindo o vídeo.` indica que a conta 
 
 Com `VIA_DOWNLOADS=NAO` e `VIA_PLAYER=NAO` ou sem ambas as variáveis, a prévia usa o compartilhamento direto da V2.8, com uma segunda tentativa se cair no feed.
 
-Com o player, as capturas após o toque central, do perfil, do editor, de Novo reel e da conferência da legenda usam blocos desde a primeira leitura para reduzir o risco de respostas cortadas. Se aparecer `Tela |`, a mensagem indica a etapa e o motivo da falha na leitura do XML do Android. Na segunda tentativa, o piloto pede uma nova captura simplificada e a lê em blocos. Não repete o toque anterior. Se a leitura falhar de novo, o teste para. Para diagnóstico, bastam as linhas de etapa e o erro final. Não compartilhe o XML da tela, os dados codificados ou as credenciais.
+Com o player, as capturas do menu, após o toque central, do perfil, do editor, de Novo reel e da conferência da legenda usam blocos desde a primeira leitura para reduzir o risco de respostas cortadas. Se aparecer `Tela |`, a mensagem indica a etapa e o motivo da falha na leitura do XML do Android. Na segunda tentativa, o piloto lê uma nova captura em blocos. Para o player e Downloads, preserva os detalhes da tela. Não repete o toque anterior. Se a leitura falhar de novo, o teste para. Para diagnóstico, bastam as linhas de etapa e o erro final. Não compartilhe o XML da tela, os dados codificados ou as credenciais.
+
+### Quando o atalho do player não exibe o nome do destino
+
+No seletor [ActivityChooserView do Android](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/widget/ActivityChooserView.java), o destino que aparece como atalho pode ficar fora da lista comum mesmo depois de “Ver tudo”. A V2.12 verifica essa possibilidade na prévia quando encontra Feed e Stories sem Reels, um atalho sem identificação específica e uma lista nativa completa.
+
+O piloto fecha o menu e confere se o botão continuou no mesmo lugar. Se o Android aceitar o cancelamento do gesto, tenta manter o botão pressionado para mostrar a lista que inclui o favorito. Cancela o gesto sem selecionar uma preferência. Para confirmar o atalho, exige que Reels apareça uma única vez no início e que os dois primeiros itens da lista anterior venham logo depois, na mesma ordem. Volta ao player e verifica o botão novamente antes de tocá-lo. Se faltar uma confirmação, a prévia para. Essas leituras adicionais podem consumir mais tempo do PhoneGrid. A IA não participa dessa verificação.
 
 ### Quando o player interromper a prévia
 
-O log `Player | elementos` resume a estrutura da janela. `surface_view 0` indica que o identificador está ausente. Procure a linha seguinte para saber se outra área foi reconhecida. O log da estrutura não inclui o conteúdo dos campos.
+O log `Player | elementos` resume a estrutura da janela. As linhas `Menu | etapa` mostram as contagens de Ver tudo, Reels, Feed e Stories. Zero significa que a leitura não identificou aquele rótulo naquela tela. Não são registrados nomes de contatos ou de outros destinos. `surface_view 0` indica que o identificador está ausente. Procure a linha seguinte para saber se outra área foi reconhecida. O log da estrutura não inclui o conteúdo dos campos.
 
 | Mensagem | O que verificar |
 |---|---|
@@ -127,6 +133,9 @@ O log `Player | elementos` resume a estrutura da janela. `surface_view 0` indica
 | `centro identificado` | O piloto calculou o ponto a partir da tela atual. Procure em seguida o atalho Reels ou a seleção no menu. |
 | `fora de foco ou foco indisponível` | O Android não confirmou a janela do vídeo. O piloto cancelou o toque central. |
 | `erro ao reproduzir` ou `Janela de aviso` | Pare os testes automáticos e tente abrir manualmente o mesmo MP4 em Downloads. Se também falhar, verifique se o original do Drive toca e confira o formato do arquivo antes de outra tentativa. |
+| `Ver tudo acionado` | Confira na linha seguinte se apareceu Reels no menu ampliado. |
+| `Menu sem destino Reels confirmado` | Guarde as linhas de Player, Menu, Tela e o erro final. Não envie o XML ou uma lista de contatos. |
+| `atalho Reels confirmado pelas duas listas` | A identificação do atalho passou. Ainda é preciso confirmar o editor do Instagram. |
 | `Nenhum atalho Reels ou menu` | A segunda leitura não identificou os controles. Guarde as linhas `Player`, `Tela` e o erro final. Não compartilhe credenciais ou o XML da tela. |
 
 Confirme o desligamento e retorne a `MODO=pausa`. Cada nova prévia precisa de outro `TESTE_ID`.

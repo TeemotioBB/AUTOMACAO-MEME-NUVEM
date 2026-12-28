@@ -118,6 +118,64 @@ PLAYER_LAYOUTS={'android.widget.FrameLayout','android.widget.LinearLayout','andr
 def player_id(n):
     return n.get('resource-id','').rsplit('/',1)[-1]
 
+def share_labels(n):
+    """Normalização só para o menu do player. Preserve nomes de arquivos e legendas."""
+    values=set()
+    for s in label(n):
+        s=re.sub(r'[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]','',s)
+        s=re.sub(r'[\s,:()·•|–—-]+',' ',s).strip(' .…')
+        s=re.sub(r' (?:botão|botao|button)$','',s)
+        s=re.sub(r'^(?:compartilhar (?:com|via|usando)|share (?:with|via)) (?:o app |o |the app )?','',s)
+        if s: values.add(s)
+    return values
+
+REEL_DESTINATIONS=REEL_NAMES|{'instagram reel','reels instagram','reel instagram','reel do instagram'}
+MORE_DESTINATIONS={'ver tudo','ver mais','ver todos','ver mais opções','mostrar tudo','mostrar todos',
+                   'see all','see more','show all','view all'}
+CHOOSER_LABELS={'selecione um app','selecione um aplicativo','escolha um app','choose an app','select an app'}
+
+def share_matches(nodes,words):
+    return [n for n in nodes if n.get('enabled')=='true' and bounds(n)
+            and (names:=share_labels(n)) and names<=words]
+
+def player_shortcut(nodes):
+    default=find(nodes,[],['default_activity_button'])
+    check(len(default)<=1,'Mais de um atalho padrão no player.')
+    if default:
+        button=default[0]
+        labels=set().union(*(share_labels(n) for n in button.iter('node')
+                             if n.get('visible-to-user')!='false'))
+        generic={'instagram','compartilhar com','share with','compartilhar','share'}
+        if labels&REEL_DESTINATIONS and labels<=REEL_DESTINATIONS|generic: return button,None
+        # Um ícone sem nome nunca autoriza um toque simples.
+        anonymous=labels<=generic
+        print('Player | atalho padrão', 'sem destino específico' if anonymous else 'outro destino',flush=True)
+        return None,button if anonymous else None
+    labelled=share_matches(nodes,REEL_DESTINATIONS)
+    return (unique(labelled,'atalho Reels no player') if labelled else None),None
+
+def chooser_rows(nodes):
+    # Só o seletor nativo do Gallery3D tem o comportamento de ocultar o favorito.
+    lists=[n for n in nodes if n.get('package')==PLAYER and n.get('class')=='android.widget.ListView'
+           and bounds(n) and (share_labels(n)&CHOOSER_LABELS or
+                              any(item.get('resource-id')=='android:id/list_item' for item in n.iter('node')))]
+    if len(lists)!=1: return None,[]
+    view=lists[0]
+    rows=[n for n in view.iter('node') if n in nodes and n.get('resource-id')=='android:id/title'
+          and n.get('enabled')=='true' and bounds(n)]
+    return view,sorted(rows,key=lambda n:bounds(n)[1])
+
+def inspect_shortcut_command(button):
+    # No seletor nativo, manter o atalho pressionado mostra o favorito na lista.
+    # CANCEL evita enviar um toque curto mesmo se o gesto não abrir essa lista.
+    l,t,r,b=bounds(button)
+    point=f'{(l+r)//2} {(t+b)//2}'
+    return (PLAYER_FOCUS+' || { echo MPNoFocus; exit 0; }; '
+            "input 2>&1 | grep -Eq 'motionevent .*CANCEL' || { echo MPNoCancel; exit 0; }; "
+            f"trap 'input motionevent CANCEL {point} >/dev/null 2>&1' EXIT; "
+            f'input motionevent DOWN {point} && sleep 1.3 && input motionevent CANCEL {point} '
+            '&& { trap - EXIT; echo MPInspected; }')
+
 def download_item(nodes,name):
     """Exija um título completo em Downloads mesmo se a grade encurtar o nome na tela."""
     check(not any(n.get('class')=='android.widget.EditText' or player_id(n) in
@@ -356,7 +414,7 @@ class Instagram:
     def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
         try:
-            cmd=capture_command(path,chunked,detailed=downloads or reveal is not None)
+            cmd=capture_command(path,chunked,detailed=downloads or player or reveal is not None)
             if player and reveal is not None: cmd=reveal_player(*reveal)+cmd
             fmt,size,data=unpack_block(self.shell(cmd),0)
             if not 0<size<=MAX_XML: raise ScreenError('tamanho de captura inválido')
@@ -392,7 +450,7 @@ class Instagram:
                 # Na prévia pelo player, use blocos já na primeira leitura das telas grandes.
                 # Preserve a leitura completa feita logo após o toque, mesmo se
                 # a barra desaparecer enquanto o PhoneGrid devolve os blocos.
-                blocks=downloads or point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
+                blocks=downloads or (player and allow_resolver) or point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
                                        step in ('perfil','editor do Reel','Novo reel','conferência da legenda'))
                 return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player,
                                      reveal=point,downloads=downloads)
@@ -484,11 +542,9 @@ class Instagram:
         nodes=self.screen('controles do player',player=True)
         for attempt in range(2):
             check_player_controls(nodes)
-            shortcut=[n for n in nodes if n.get('enabled')=='true' and
-                      any(re.fullmatch(r'(?:(?:compartilhar (?:com|via)|share (?:with|via)) )?'
-                                       r'(?:instagram[, ]+)?reels?(?: do instagram)?',s) for s in label(n))]
-            if shortcut:
-                self.tap(unique(shortcut,'atalho Reels no player'))
+            shortcut,anonymous=player_shortcut(nodes)
+            if shortcut is not None:
+                self.tap(shortcut)
                 print('Player | atalho Reels identificado.',flush=True)
                 return
             # O atalho favorito pode ter mudado para Mensagens ou outro aplicativo.
@@ -499,24 +555,95 @@ class Instagram:
                 expand=[n for n in expand if 'default_activity_button' not in n.get('resource-id','')]
             if expand:
                 self.tap(unique(expand,'menu de compartilhamento do player'))
-                break
+                print('Player | abertura do menu solicitada.',flush=True)
+                return self._player_menu(anonymous)
             check(attempt==0,'Nenhum atalho Reels ou menu de compartilhar após o toque no player.')
             center=player_center(nodes,self.shell)
             nodes=self.screen('controles após toque central',player=True,reveal=center)
-        for expanded in (False,True):
+
+    def _player_menu(self,anonymous):
+        expanded=scrolled=reread=False
+        for _ in range(4):  # uma expansão, uma rolagem e uma releitura no máximo
             nodes=self.screen('menu do player',allow_resolver=True,player=True)
-            formats=find(nodes,['feed','stories','instagram stories','instagram feed'])
-            reels=find(nodes,REEL_NAMES)
+            check(not any(player_id(n) in {'alertTitle','button1','button2','button3','message'}
+                          or n.get('class')=='android.widget.EditText' for n in nodes),
+                  'Aviso ou campo de texto no menu do player. Nenhum destino escolhido.')
+            view,rows=chooser_rows(nodes)
+            options=rows or nodes
+            feed=share_matches(options,{'feed','instagram feed','feed do instagram'})
+            stories=share_matches(options,{'stories','story','instagram stories','stories do instagram'})
+            formats=feed or stories
+            reels=share_matches(options,REEL_DESTINATIONS)
+            more=share_matches(options,MORE_DESTINATIONS)
+            print('Menu | etapa', 'rolagem' if scrolled else 'ampliado' if expanded else 'inicial',
+                  '| lista nativa',int(view is not None),'| títulos',sum(player_id(n)=='title' for n in nodes),
+                  '| Ver tudo',len(more),'| Reels',len(reels),
+                  '| Feed',len(feed),'| Stories',len(stories),flush=True)
+            if view is None and find(nodes,[],['surface_view','expand_activities_button','movie_view_root']):
+                check(not reread,'Menu não apareceu. O Android ainda mostra o player.')
+                print('Menu | player ainda visível. Relendo sem repetir o toque.',flush=True)
+                reread=True
+                continue
             if formats and not reels:
-                reels=self._suggest(nodes,'reels')
-            if reels and formats:
+                reels=self._suggest(options,'reels')
+            if reels and (formats or rows):
                 self.tap(unique(reels,'Reels no menu do player'))
                 print('Player | Reels escolhido no menu.',flush=True)
                 return
-            more=find(nodes,['ver tudo','ver mais','see all','show all'])
-            check(not expanded and (is_resolver(nodes) or find(nodes,['bluetooth','quick share','mensagens','messages'])),
-                  'Reels indisponível no menu do player. Nenhum destino escolhido.')
-            self.tap(unique(more,'Ver tudo no player'))
+            if more and not expanded:
+                check(rows or is_resolver(nodes) or formats or
+                      share_matches(nodes,{'bluetooth','quick share','mensagens','messages'}|CHOOSER_LABELS)
+                      or (all(n.get('package')==PLAYER for n in nodes) and player_id(more[0])=='title'),
+                      'Menu de compartilhamento não confirmado. Nenhum destino escolhido.')
+                self.tap(unique(more,'Ver tudo no player'))
+                print('Menu | Ver tudo acionado.',flush=True)
+                expanded=True
+                continue
+            if rows and view.get('scrollable')=='true' and not scrolled:
+                l,t,r,b=bounds(view)
+                check(b-t>=120 and r-l>=60,'Lista muito pequena para rolar com segurança.')
+                x=(l+r)//2
+                self.shell(f'input swipe {x} {b-(b-t)//5} {x} {t+(b-t)//5} 400')
+                print('Menu | procurando mais destinos na lista.',flush=True)
+                scrolled=True
+                continue
+            if (anonymous is not None and not scrolled and not more and not reels and feed and stories
+                    and len(rows)>=3 and view.get('scrollable')!='true'):
+                return self._verify_favorite(anonymous,rows)
+            raise RuntimeError('Menu sem destino Reels confirmado. Nenhum destino escolhido.')
+        raise RuntimeError('Limite de leituras do menu atingido. Nenhum destino escolhido.')
+
+    def _verify_favorite(self,button,ordinary):
+        # ActivityChooserView esconde o favorito no menu comum. Ao manter o
+        # botão pressionado, o Android o insere antes dos mesmos outros títulos.
+        def same_shortcut(n):
+            return (n is not None and n.get('resource-id')=='android:id/default_activity_button'
+                    and n.get('clickable')=='true' and n.get('long-clickable')=='true'
+                    and bounds(n) and bounds(n)==bounds(button) and label(n)==label(button))
+        def back_to_player():
+            self.shell('input keyevent KEYCODE_BACK')
+            controls=self.screen('retorno ao player',player=True)
+            check_player_controls(controls)
+            _,current=player_shortcut(controls)
+            check(same_shortcut(current) and len(find(controls,[],['expand_activities_button']))==1,
+                  'O atalho do player mudou. Nenhum destino escolhido.')
+            return current
+        check(same_shortcut(button),'Atalho sem identificação segura. Nenhum destino escolhido.')
+        print('Menu | conferindo se o atalho do player aponta para Reels.',flush=True)
+        current=back_to_player()
+        check(self.shell(inspect_shortcut_command(current))=='MPInspected',
+              'Android sem confirmação da inspeção do atalho. Nenhum destino escolhido.')
+        inspection=self.screen('identificação do atalho',player=True,allow_resolver=True)
+        _,rows=chooser_rows(inspection)
+        prefix=[share_labels(n) for n in ordinary[:2]]
+        check(len(rows)>=3 and all(prefix) and prefix[0]!=prefix[1]
+              and share_labels(rows[0]) and share_labels(rows[0])<=REEL_DESTINATIONS
+              and len(share_matches(rows,REEL_DESTINATIONS))==1
+              and [share_labels(n) for n in rows[1:3]]==prefix,
+              'Não foi possível confirmar Reels como atalho. Nenhum destino escolhido.')
+        # Saia sem selecionar nenhuma linha no menu de preferência.
+        self.tap(back_to_player())
+        print('Player | atalho Reels confirmado pelas duas listas.',flush=True)
 
     def _via_player(self,uri):
         check(os.getenv('MODO')=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
