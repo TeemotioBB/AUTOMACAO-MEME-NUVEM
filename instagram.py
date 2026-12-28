@@ -1,9 +1,13 @@
 """Adaptador experimental para a interface Android em português ou inglês."""
 import base64, gzip, io, os, re, secrets, time, zlib
 import xml.etree.ElementTree as ET
-from services import check, is_video_document
+from services import check, is_video_document, ScreenAdvisor
 
 APP='com.instagram.android'
+PLAYER='com.android.gallery3d'
+PLAYER_PAUSE=(r"sleep 1; dumpsys window | grep -E 'mCurrentFocus=.*com\.android\.gallery3d/"
+              r"(com\.android\.gallery3d)?\.app\.MovieActivity' >/dev/null && input keyevent KEYCODE_MEDIA_PAUSE || true")
+TYPEABLE_CAPTION=re.compile(r'[a-zA-Z0-9 ._#!?,_-]+')
 
 def label(n):
     return [n.get(k,'').strip().casefold() for k in ('text','content-desc')]
@@ -204,7 +208,7 @@ def unpack_block(raw,index):
         raise ScreenError('bloco de tela inválido') from None
     return header[1],int(header[2]),payload
 
-def parse_screen(fmt,payload,allow_resolver=False):
+def parse_screen(fmt,payload,allow_resolver=False,player=False):
     if fmt=='G':
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(payload)) as source:
@@ -227,10 +231,14 @@ def parse_screen(fmt,payload,allow_resolver=False):
         line,col=exc.position
         raise ScreenError(f'XML inválido na linha {line}, coluna {col}') from None
     if root.tag!='hierarchy': raise ScreenError('hierarquia inválida')
-    all_nodes=list(root.iter('node'))
+    all_nodes=[n for n in root.iter('node') if n.get('visible-to-user')!='false']
     packages={n.get('package') for n in all_nodes if n.get('package')}
     if packages & {'com.android.permissioncontroller','com.google.android.permissioncontroller'}:
         raise ScreenError('janela de permissão do Android. Confira as permissões no aparelho')
+    if player:
+        if packages=={PLAYER}: return all_nodes
+        if allow_resolver and packages and packages<=RESOLVERS|{PLAYER}: return all_nodes
+        raise ScreenError('player ou menu do Gallery3D não identificado')
     if allow_resolver and packages and packages<=RESOLVERS:
         return all_nodes
     nodes=[n for n in all_nodes if n.get('package')==APP]
@@ -243,7 +251,8 @@ class Instagram:
     def __init__(self,phone,user):
         self.shell=phone.shell
         self.user=user
-    def _capture(self,chunked,allow_resolver=False):
+        self.advisor=ScreenAdvisor()
+    def _capture(self,chunked,allow_resolver=False,player=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
         try:
             fmt,size,data=unpack_block(self.shell(capture_command(path,chunked)),0)
@@ -262,7 +271,7 @@ class Instagram:
                     parts.append(part)
                 data=b''.join(parts)
             if len(data)!=size: raise ScreenError('captura incompleta')
-            return parse_screen(fmt,data,allow_resolver)
+            return parse_screen(fmt,data,allow_resolver,player)
         except (OSError,RuntimeError):
             raise ScreenError('falha de comunicação com exeCommand') from None
         finally:
@@ -272,11 +281,14 @@ class Instagram:
                 except (OSError,RuntimeError):
                     print('Aviso. Não foi possível confirmar a remoção da captura temporária.')
 
-    def screen(self,step='Instagram',allow_resolver=False):
+    def screen(self,step='Instagram',allow_resolver=False,player=False):
         for attempt in (1,2):
             time.sleep(3 if attempt==1 else 2)
             try:
-                return self._capture(chunked=attempt==2,allow_resolver=allow_resolver)
+                # Na prévia pelo player, use blocos já na primeira leitura das telas grandes.
+                blocks=attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
+                                       step in ('perfil','editor do Reel','Novo reel','conferência da legenda'))
+                return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player)
             except ScreenError as exc:
                 print(f'Tela | {step} | tentativa {attempt}/2 | {exc}',flush=True)
                 if attempt==2:
@@ -316,7 +328,81 @@ class Instagram:
         check(find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER),'Não retornou a Novo reel após a capa')
         return nodes
 
+    def _suggest(self,nodes,goal):
+        if os.getenv('IA_TELA')!='SIM': return []
+        # A IA recebe só rótulos filtrados. O alvo precisa existir na tela atual.
+        candidates=[n for n in nodes if bounds(n) and n.get('enabled')=='true'
+                    and n.get('visible-to-user')!='false' and n.get('class')!='android.widget.EditText'
+                    and n.get('clickable')=='true' and n.get('password')!='true']
+        index=self.advisor.choose(goal,[' '.join(s for s in label(n) if s) for n in candidates])
+        if index is None: return []
+        return [candidates[index]]
+
+    def _player_target(self,uri):
+        # Um novo player para o conteúdo já conferido, sem escolher arquivos por posição.
+        command=('am start -W -a android.intent.action.VIEW -d '+uri+
+                 ' -t video/mp4 -n '+PLAYER+'/.app.MovieActivity -f 0x18000000'
+                 ' --grant-read-uri-permission --ez android.intent.extra.finishOnCompletion false 2>&1')
+        result=self.shell(command)
+        check(not re.search(r'exception|permission denial|error:|error type|not started|timeout',result,re.I)
+              and re.search(r'Status:\s*ok\b',result,re.I),
+              'Não foi possível iniciar o player Gallery3D com o vídeo. Confira o app de vídeo do aparelho.')
+        # No Gallery3D, pausar revela os controles e evita que sumam durante a leitura.
+        self.shell(PLAYER_PAUSE)
+        nodes=self.screen('controles do player',player=True)
+        for attempt in range(2):
+            shortcut=[n for n in nodes if n.get('enabled')=='true' and
+                      any(re.fullmatch(r'(?:(?:compartilhar (?:com|via)|share (?:with|via)) )?'
+                                       r'(?:instagram[, ]+)?reels?(?: do instagram)?',s) for s in label(n))]
+            if shortcut:
+                self.tap(unique(shortcut,'atalho Reels no player'))
+                print('Player | atalho Reels identificado.',flush=True)
+                return
+            # O atalho favorito pode ter mudado para Mensagens ou outro aplicativo.
+            # Só o botão de expansão é usado quando o atalho não identifica Reels.
+            expand=find(nodes,[],['expand_activities_button'])
+            if not expand:
+                expand=find(nodes,['compartilhar com','compartilhar via','compartilhar','share with','share via','share'])
+                expand=[n for n in expand if 'default_activity_button' not in n.get('resource-id','')]
+            if expand:
+                self.tap(unique(expand,'menu de compartilhamento do player'))
+                break
+            check(attempt==0,'Controles de compartilhamento ausentes no player.')
+            surface=unique(find(nodes,[],['surface_view']),'superfície do vídeo')
+            check(not find(nodes,[],['button1','button2','button3','alertTitle']),
+                  'Há uma janela sobre o player. Confira o aparelho.')
+            self.tap(surface)
+            self.shell(PLAYER_PAUSE)
+            nodes=self.screen('controles do player',player=True)
+        for expanded in (False,True):
+            nodes=self.screen('menu do player',allow_resolver=True,player=True)
+            formats=find(nodes,['feed','stories','instagram stories','instagram feed'])
+            reels=find(nodes,REEL_NAMES)
+            if formats and not reels:
+                reels=self._suggest(nodes,'reels')
+            if reels and formats:
+                self.tap(unique(reels,'Reels no menu do player'))
+                print('Player | Reels escolhido no menu.',flush=True)
+                return
+            more=find(nodes,['ver tudo','ver mais','see all','show all'])
+            check(not expanded and (is_resolver(nodes) or find(nodes,['bluetooth','quick share','mensagens','messages'])),
+                  'Reels indisponível no menu do player. Nenhum destino escolhido.')
+            self.tap(unique(more,'Ver tudo no player'))
+
+    def _via_player(self,uri):
+        check(os.getenv('MODO')=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
+              'Player permitido só em prévia sem limpeza')
+        for attempt in (1,2):
+            print(f'Player | abrindo o MP4 conferido. Tentativa {attempt}/2.',flush=True)
+            self._player_target(uri)
+            nodes=self.screen('editor do Reel')
+            if not feed_visible(nodes): return nodes,True
+            check(attempt==1,'O player abriu o feed duas vezes. Prévia encerrada.')
+            print('Player | feed reconhecido. Reabrindo o MP4 pelo player.',flush=True)
+
     def _open_video(self,uri,caption):
+        if os.getenv('VIA_PLAYER')=='SIM':
+            return self._via_player(uri)
         preview=os.getenv('MODO')=='previa'
         component=None
         if preview:
@@ -395,7 +481,10 @@ class Instagram:
             check(step==0 and (title or video_editor(nodes)),
                   'Tela sem sinais do editor de Reels. Nenhum toque efetuado.')
             print('Instagram | editor de vídeo reconhecido. Tocando em Avançar.',flush=True)
-            self.tap(unique(next_buttons(nodes),'avançar no editor'))
+            advance=next_buttons(nodes)
+            if not advance and video_editor(nodes):
+                advance=self._suggest(nodes,'avancar')
+            self.tap(unique(advance,'avançar no editor'))
             nodes=self.screen('Novo reel')
         check(reel,'Formato Reel não confirmado')
         field=unique(fields,'legenda')
@@ -403,7 +492,7 @@ class Instagram:
             text=field.get('text','')
             check(not text.strip() or caption_hint(text) or field.get('showing-hint')=='true',
                   'Verifique texto pré-existente na legenda')
-            check(re.fullmatch(r'[a-zA-Z0-9 ._#!?,_-]+',caption),
+            check(TYPEABLE_CAPTION.fullmatch(caption),
                   'Instagram ignorou o texto Unicode. Teste a legenda simples sem emojis ou acentos.')
             self.tap(field)
             if field.get('class')!='android.widget.EditText':

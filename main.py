@@ -4,7 +4,7 @@ import os, time, re, sqlite3, secrets, datetime, sys, fcntl
 from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
 from services import Drive,Phone,env,check,is_video_document
-from instagram import Instagram,FIRST_RECENT
+from instagram import Instagram,FIRST_RECENT,TYPEABLE_CAPTION
 
 def reserve(db,mode):
     if mode not in ('galeria','previa'): return True
@@ -18,6 +18,10 @@ def reserve(db,mode):
     return True
 
 def run(db,drive,phone,mode,day):
+    if os.getenv('VIA_PLAYER')=='SIM' or os.getenv('IA_TELA')=='SIM':
+        check(mode=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
+              'VIA_PLAYER e IA_TELA exigem MODO=previa e LIMPAR=NAO')
+        if os.getenv('IA_TELA')=='SIM': env('OPENAI_API_KEY')
     first_recent=os.getenv('CAPA')==FIRST_RECENT
     if first_recent:
         check(mode=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
@@ -31,6 +35,9 @@ def run(db,drive,phone,mode,day):
     ref=secrets.token_hex(8)
     marker='M'+ref[:10]
     caption,cover=assets(drive,f,marker)
+    if os.getenv('VIA_PLAYER')=='SIM':
+        check(TYPEABLE_CAPTION.fullmatch(caption),
+              'Use uma legenda e hashtags simples pelo player, sem emojis ou acentos. Confira a descrição no Drive.')
     print('Legenda validada para envio, caracteres',len(caption),'| capa',os.getenv('CAPA','NAO'))
     if caption==marker:
         print('Legenda contém apenas a referência. A descrição do MP4 está vazia.')
@@ -56,7 +63,7 @@ def run(db,drive,phone,mode,day):
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
-    print('V2.8 | Iniciando sessão do PhoneGrid.')
+    print('V2.9 | Iniciando sessão do PhoneGrid.')
     with phone.session():
         if reuse:
             uri=phone.reuse(name,f['md5Checksum'])
@@ -108,7 +115,7 @@ def main():
     now=datetime.datetime.now(ZoneInfo('America/Sao_Paulo'))
     day=slot(now)
     check(os.getenv('CAPA','NAO') in ('SIM','NAO',FIRST_RECENT),'Confira CAPA')
-    for flag in ('LIMPAR','DOCUMENTOS_DIRETO'):
+    for flag in ('LIMPAR','DOCUMENTOS_DIRETO','VIA_PLAYER','IA_TELA'):
         check(os.getenv(flag,'NAO') in ('SIM','NAO'),'Confira '+flag)
     if mode in ('galeria','previa','publicar'):
         check(os.path.ismount('/data') and os.path.isdir('/data'),'Monte o volume persistente em /data antes do teste')

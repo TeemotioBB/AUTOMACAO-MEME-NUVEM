@@ -1,6 +1,6 @@
-# Meme Piloto 2.0 • Railway + PhoneGrid • 19h de Brasília
+# Meme Piloto 2.9 • Railway + PhoneGrid • 19h de Brasília
 
-Esta versão experimental usa o Android do PhoneGrid e uma conta pessoal já conectada. Funciona sem IA e sem API da Meta. O computador só participa da configuração inicial. O Instagram pode restringir automações não autorizadas. Verifique os termos antes do uso. Nenhuma etapa foi validada em seu aparelho. O adaptador depende dos botões e das permissões do app e pode precisar de ajustes.
+Esta versão experimental usa o Android do PhoneGrid e uma conta pessoal já conectada. A IA é opcional, vem desligada e só pode ser usada na prévia. O piloto funciona sem a API da Meta. O computador só participa da configuração inicial. O Instagram pode restringir automações não autorizadas. Verifique os termos antes do uso. O caminho pelo player ainda precisa ser validado no seu aparelho. O adaptador depende dos botões e das permissões do app e pode precisar de ajustes.
 
 ## 1. Teste somente a conexão
 
@@ -33,20 +33,103 @@ Para reduzir exposição, use uma conta Google dedicada somente aos memes. O uti
 - O arquivo 01-RAILWAY.txt traz o bloco inicial completo para Variables → Raw Editor. PG_ID identifica a integração, PG_KEY é o segredo da Open API e PHONE_ID identifica o aparelho. Use os valores do painel PhoneGrid. O número de telefone e o usuário do Instagram não servem como PHONE_ID.
 - Acrescente as linhas de 02-DRIVE.txt ao bloco anterior, substituindo os exemplos. No Windows, AUTORIZAR-GOOGLE.bat abre o autorizador com o Python instalado. Não salve segredos nos modelos. Faça as substituições diretamente no Railway.
 - Anexe um volume persistente ao serviço em /data. Se já usa o piloto 1, preserve o volume e atualize o mesmo serviço com MODO=pausa. Não rode duas versões em paralelo. A fila das 19h mantém a chave da versão antiga.
-- Em Settings → Networking → Public Networking, gere um domínio para a porta 8080. Use PORT=8080. O código lê RAILWAY_PUBLIC_DOMAIN automaticamente. Se faltar, informe só o domínio, sem https ou barras. Não configure um healthcheck HTTP contínuo. O servidor só abre durante cada transferência e a tarefa termina depois.
+- O envio usa a URL temporária fornecida pelo PhoneGrid. O serviço não precisa de domínio público, porta aberta ou healthcheck HTTP.
 - Quem tiver a URL temporária do vídeo ou da capa consegue baixar o arquivo durante a transferência. Restrinja o acesso aos logs. Use somente conteúdo autorizado.
-- Para outra página, use outro serviço com aparelho, perfil, pastas, volume e domínio próprios. O mesmo código atende cada página separadamente.
+- Para outra página, use outro serviço com aparelho, perfil, pastas e volume próprios. O mesmo código atende cada página separadamente.
 
 ## 4. Teste em ordem
 
-Troque apenas MODO por vez e aplique a alteração. Veja os logs da execução antes de avançar. Volte a pausa depois de cada sessão de testes. Os modos de galeria e prévia consomem minutos e deixam arquivos de teste no celular.
+Deixe o aparelho desligado antes do teste. Em `galeria` e `previa`, configure também um `TESTE_ID` inédito a cada tentativa, mesmo após uma falha. Use de 1 a 50 letras sem acentos, números, hífens ou sublinhados. O volume guarda o identificador antes do envio. Preserve o volume e o banco da fila.
+
+Para testar a cópia que já está em Download, atualize o serviço em `MODO=pausa` e preserve as demais variáveis. Em `REUSAR_MP4`, use o nome exato do arquivo Android mostrado no log. O exemplo abaixo usa a cópia já conferida na V2.3.
+
+```dotenv
+MODO=galeria
+TESTE_ID=galeria-v29-01
+REUSAR_MP4=meme_b180403edc7ac960.mp4
+CAPA=NAO
+AUTORIZAR=NAO
+LIMPAR=NAO
+```
+
+Execute uma vez. O primeiro MP4 disponível no Drive deve continuar sendo o mesmo. Se a cópia estiver ausente ou diferente, o teste para sem reenviar o vídeo. Em `galeria`, o piloto não abre o Instagram. Ao terminar, volte a `MODO=pausa`. Se faltar `Desligamento confirmado`, confira o painel do PhoneGrid imediatamente.
+
+### Como interpretar o teste da V2.9
+
+Na reutilização, o piloto solicita a indexação individual antes de consultar a coleção. Se o Android retornar `DeadObjectException`, a conexão com o serviço foi interrompida. O piloto espera três segundos e tenta recuperar o acesso uma vez. Se a leitura de um endereço conhecido foi interrompida, ele tenta ler o mesmo endereço de novo. Cada endereço aceito precisa devolver conteúdo com o mesmo MD5 do arquivo no Drive.
+
+| Log | O que foi confirmado | Próximo passo |
+|---|---|---|
+| `Galeria confirmada` | O vídeo pôde ser lido pelo MediaStore. | Teste `MODO=previa` com um novo `TESTE_ID` e o mesmo `REUSAR_MP4`. |
+| `Acesso por Documentos confirmado. Galeria sem confirmação.` | O provedor de documentos conseguiu abrir o arquivo em Download. A indexação na galeria continua sem confirmação. | É possível testar `previa` com outro `TESTE_ID`. A abertura pelo Instagram depende das permissões do Android. Mantenha a publicação desligada. |
+| `Arquivo íntegro, sem URI verificada` | O MP4 está no armazenamento, mas não foi possível confirmar a leitura por um endereço do Android. | Pause os testes. Se a conexão caiu novamente, envie ao suporte do PhoneGrid as linhas `MediaStore` e `Documentos`, sem chaves. |
+
+Com `DOCUMENTOS_DIRETO=NAO` (padrão), o acesso por Documentos só é tentado após uma queda da conexão com o MediaStore, nos testes de MP4 em `galeria` ou `previa`, com `LIMPAR=NAO` e sem envio de capa pelo Drive. Em prévia, é possível escolher uma foto que já está em Recentes. O acesso por Documentos não habilita publicação ou limpeza. O programa não altera permissões, não apaga dados do Android e não reinicia o aparelho para tentar recuperar a conexão.
+
+Se as quedas persistirem, informe ao suporte que o comando `content query` executado por `exeCommand` retorna `android.os.DeadObjectException` ao acessar `content://media/external/video/media` e `content://media/external_primary/video/media`. Informe também o resultado de `scan_file` e peça a verificação do MediaProvider na instância. Preserve a fila e o volume.
+
+### Prévia depois de confirmar o MP4 por Documentos
+
+Para atualizar da V2.8, mantenha o volume e as credenciais. Use `MODO=pausa` e substitua `instagram.py`, `main.py` e `services.py` juntos. Depois do deploy, deixe o telefone desligado e aplique as variáveis a seguir. Use o nome exato do MP4 que já foi conferido no aparelho e um identificador de teste inédito.
+
+```dotenv
+MODO=previa
+TESTE_ID=previa-v29-01
+REUSAR_MP4=meme_b180403edc7ac960.mp4
+DOCUMENTOS_DIRETO=SIM
+VIA_PLAYER=SIM
+IA_TELA=NAO
+CAPA=PRIMEIRA
+LEGENDAS=DESCRICAO
+LIMPAR=NAO
+AUTORIZAR=NAO
+```
+
+Antes de executar, escreva uma legenda simples, como “Quem faria isso?”, na descrição do MP4 no Drive. O player envia só o vídeo. Para digitar a legenda e as hashtags pelo Android, use letras sem acentos, números, espaços e os sinais `._#!?,-`. O piloto confere esses caracteres antes de ligar o celular. Uma legenda de 11 caracteres composta por M e dez dígitos hexadecimais contém só a referência de conferência. Confira também se a imagem desejada continua na primeira posição, à esquerda, em Recentes.
+
+Execute uma vez. O piloto confere o MP4 local e o conteúdo lido por Documentos com o MD5 do primeiro vídeo disponível no Drive. Pula as consultas ao MediaStore e não reenvia o MP4. Se a leitura falhar, o teste para. O acesso direto por Documentos só vale para prévia sem limpeza, com `CAPA=PRIMEIRA` ou `CAPA=NAO`.
+
+### Abertura do editor na prévia
+
+Com `VIA_PLAYER=SIM`, o piloto tenta reproduzir o caminho manual pelo player do Android. Esta opção requer `MODO=previa`, `LIMPAR=NAO` e o player Gallery3D. A identificação do player pelos prints é uma hipótese a conferir no aparelho.
+
+1. Depois de conferir o perfil, o piloto abre o endereço do MP4 verificado no `com.android.gallery3d/.app.MovieActivity`. Tenta pausar o vídeo com o player em foco para manter os controles na tela. Se eles estiverem ocultos, pode tocar no centro da superfície identificada do vídeo.
+2. Se o atalho indicar Reels, o piloto tenta usá-lo. Se o atalho estiver ausente ou apontar para outro app, procura o menu de compartilhamento do player. Pode expandir “Ver tudo” e escolher Reels quando aparecer junto de Feed ou Stories. Se o player estiver indisponível, confira qual app abre o vídeo no aparelho.
+3. Se aparecer o feed, o piloto volta ao mesmo MP4 pelo player uma vez e procura novamente o atalho ou o menu. Se cair no feed pela segunda vez, o teste para. A aba Reels do feed não serve para compartilhar o MP4.
+4. No editor, o piloto usa as ferramentas visíveis para reconhecer a tela e toca uma única vez em “Avançar”. Não toca em “Editar vídeo”. Se já estiver em “Novo reel”, segue para a legenda.
+5. O piloto confere o conteúdo do campo “Escreva uma legenda e adicione hashtags...” e preenche a legenda se necessário. Interrompe o teste se houver texto divergente.
+6. Com `CAPA=PRIMEIRA`, abre “Editar capa” e “Adicionar do rolo da câmera”. Em “Recentes”, tenta selecionar a miniatura superior esquerda. Se ela estiver ausente, ambígua ou marcada como vídeo ou câmera, o teste para. A foto é escolhida por posição. Uma imagem adicionada mais tarde pode ocupar esse lugar. O piloto não compara o conteúdo da imagem com o print.
+7. Se o editor da capa permanecer aberto, o piloto tenta confirmar pelo botão de conclusão. Ao voltar para “Novo reel”, confere a legenda e localiza “Compartilhar” sem tocá-lo. Confira visualmente a imagem e o recorte durante a prévia. O retorno à tela não garante que o Instagram aplicou a imagem esperada.
+
+`CAPA=PRIMEIRA` só funciona em prévia com `LIMPAR=NAO`. A imagem permanece no aparelho e não é preciso criar `Capa.png` no Drive. A opção anterior `CAPA=SIM` continua destinada a uma capa do Drive identificada pelo nome.
+
+Se a tela de permissões aparecer ou a escolha for ambígua, confira o aparelho antes de iniciar outro teste. O encaminhamento por Documentos e a segunda abertura automática no feed ficam restritos aos testes. Uma prévia por Documentos não valida o caminho de publicação pelo MediaStore.
+
+O registro `Instagram | perfil conferido. Abrindo o vídeo.` indica que a conta foi verificada e o piloto vai solicitar a abertura do vídeo. A confirmação da prévia é `Prévia validada. Não foi tocado Compartilhar.` Confira também o desligamento e volte a `MODO=pausa`.
+
+Com `VIA_PLAYER=NAO` ou sem essa variável, a prévia usa o compartilhamento direto da V2.8, com uma segunda tentativa se cair no feed.
+
+Com o player, as capturas do perfil, do editor, de Novo reel e da conferência da legenda usam blocos desde a primeira leitura para reduzir o risco de respostas cortadas. Se aparecer `Tela |`, a mensagem indica a etapa e o motivo da falha na leitura do XML do Android. Na segunda tentativa, o piloto pede uma nova captura simplificada e a lê em blocos. Não repete o toque anterior. Se a leitura falhar de novo, o teste para. Para diagnóstico, bastam as linhas de etapa e o erro final. Não compartilhe o XML da tela, os dados codificados ou as credenciais.
+
+### IA opcional na prévia
+
+Comece com `IA_TELA=NAO`. Para testar a ajuda da OpenAI depois, mantenha `MODO=previa`, `LIMPAR=NAO` e `AUTORIZAR=NAO`, defina `IA_TELA=SIM`, use um novo `TESTE_ID` e cadastre `OPENAI_API_KEY` como segredo privado no Railway. A assinatura do ChatGPT e a API têm cobranças separadas. Não envie a chave pelo chat nem a inclua em arquivos ou prints.
+
+- O código tenta reconhecer os controles primeiro. A IA só é consultada se houver uma variação de texto compatível com o destino Reels no menu do player ou com Avançar no editor. Ela não resolve um retorno ao feed, uma permissão negada ou uma captura ilegível.
+- Pode haver **uma consulta no máximo por prévia**, inclusive se ocorrer timeout. A solicitação contém a tarefa e até seis rótulos filtrados de controles. Não inclui captura de tela, XML, arquivo, nome do perfil ou legenda. O piloto usa `store=false` na Responses API. Consulte as políticas de tratamento de dados da OpenAI antes de ativar.
+- O modelo pode escolher um dos controles filtrados ou se abster. O piloto rejeita respostas inválidas. A IA não recebe acesso ao PhoneGrid e não pode enviar comandos, escolher a capa, escrever a legenda nem confirmar a publicação.
+- Pelos [preços padrão do GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna), 1.000 tokens de entrada e 48 tokens de saída custam cerca de US$ 0,000124. Cem consultas iguais custariam US$ 0,0124. É um exemplo de consumo, sem os custos do Railway e do PhoneGrid. A saída é limitada a 48 tokens. O custo real depende da entrada e da tarifa vigente. Sem consulta não há consumo da API.
+
+### Outros testes
+
+Para testar um novo arquivo, defina `DOCUMENTOS_DIRETO=NAO`, remova `REUSAR_MP4` e use um novo `TESTE_ID`. A reutilização só vale para `galeria` e `previa`. Em `publicar`, o MP4 é enviado novamente. Galeria e prévia consomem minutos e podem deixar arquivos de teste no celular.
 
 | MODO | O que conferir |
 |---|---|
 | telefone | A consulta reconhece o aparelho desligado. Não precisa do Google. |
 | diagnostico | Confere o primeiro MP4 e as opções de legenda e capa sem ligar o celular. |
 | galeria | Liga, envia o material e procura o arquivo na galeria. |
-| previa | Tenta abrir o Reel, aplicar a capa se habilitada e conferir a legenda. Para antes de Compartilhar. |
+| previa | Confere a legenda, seleciona a capa se habilitada e volta a conferir a legenda. Para antes de Compartilhar. |
 | revisar | Lista referências e estados registrados no volume depois que a fila foi iniciada. |
 | pausa | Encerra sem executar o fluxo. |
 
@@ -63,6 +146,8 @@ Dentro de Pendentes, coloque os MP4 diretamente. O sistema escolhe por data de c
 5. Mantenha os arquivos de capa e legendas em Pendentes. A pasta Publicados recebe apenas o MP4 se a limpeza for ativada.
 
 ## 6. Ative apenas depois da prévia
+
+A prévia com player e Documentos não valida o fluxo de publicação. Antes de considerar a publicação, teste a prévia pelo MediaStore com `VIA_PLAYER=NAO`, `IA_TELA=NAO`, `DOCUMENTOS_DIRETO=NAO`, sem `REUSAR_MP4` e com `CAPA=NAO` ou `CAPA=SIM`. Confira o log “Galeria confirmada”.
 
 Para uma publicação real, ajuste MODO=publicar e AUTORIZAR="PUBLICAR @seuusuario" com o perfil exato em minúsculas. Deixe LIMPAR=NAO no primeiro teste. A execução dentro da janela já pode publicar, inclusive se iniciada manualmente.
 

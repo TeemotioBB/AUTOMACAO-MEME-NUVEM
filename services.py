@@ -12,14 +12,66 @@ def env(key):
 def check(ok, msg):
     if not ok: raise RuntimeError(msg)
 
-def api(url, body=None, token='', method=None, form=False):
+def api(url, body=None, token='', method=None, form=False, timeout=25):
     headers={}
     if token: headers['Authorization']='Bearer '+token
     if body is not None:
         headers['Content-Type']='application/x-www-form-urlencoded' if form else 'application/json'
         body=(urlencode(body) if form else json.dumps(body)).encode()
-    with urlopen(Request(url,body,headers,method=method),timeout=25) as r:
+    with urlopen(Request(url,body,headers,method=method),timeout=timeout) as r:
         return json.load(r)
+
+class ScreenAdvisor:
+    """Uma consulta opcional por prévia, restrita a rótulos de navegação."""
+    goals={'reels':'Abrir o editor de Reels do Instagram no menu do player',
+           'avancar':'Avançar do editor do vídeo para a tela de legenda'}
+    words=set(('abrir open instagram reel reels em do da de para no na o a ao um uma com via '
+               'share with on to compartilhar criar create vídeo video clipe clip '
+               'avançar avancar next próximo proximo próxima proxima continuar continue '
+               'prosseguir avance proceed etapa step tela screen botão button '
+               'legenda caption adicionar add editor ir go editar edit').split())
+
+    def __init__(self):
+        self.used=False
+
+    def choose(self,goal,labels):
+        if (self.used or os.getenv('IA_TELA')!='SIM' or os.getenv('MODO')!='previa'
+                or os.getenv('LIMPAR','NAO')!='NAO' or goal not in self.goals):
+            return None
+        # Descarte o rótulo inteiro se contiver palavras fora do vocabulário da UI.
+        safe=[]
+        for index,label in enumerate(labels):
+            if not 0<len(label)<=70 or not re.fullmatch(r'[a-záéíóúçãõâê ,→>.-]+',label): continue
+            words=re.findall(r'[a-záéíóúçãõâê]+',label)
+            if not words or not set(words)<=self.words: continue
+            if goal=='reels' and not {'reel','reels'}&set(words): continue
+            if goal=='avancar' and not set(words)&{'próximo','próxima','proximo','proxima','avançar',
+                    'avancar','continuar','prosseguir','next','continue','proceed','avance'}: continue
+            if goal=='avancar' and set(words)&{'share','compartilhar','edit','editar'}: continue
+            safe.append((index,' '.join(words)))
+        if not 1<=len(safe)<=6 or len({s for _,s in safe})!=len(safe): return None
+        schema={'type':'object','properties':{'id':{'type':'integer','enum':list(range(len(safe)+1))}},
+                'required':['id'],'additionalProperties':False}
+        body={'model':'gpt-6-luna','store':False,'max_output_tokens':48,'reasoning':{'effort':'none'},
+              'instructions':'Classifique botões de interface. Escolha o único id que cumpre a tarefa. '
+                             'Se houver dúvida, risco de publicação ou ambiguidade, use 0.',
+              'input':json.dumps({'tarefa':self.goals[goal],
+                                  'opcoes':{i:s for i,(_,s) in enumerate(safe,1)}}),
+              'text':{'format':{'type':'json_schema','name':'controle','strict':True,'schema':schema}}}
+        self.used=True
+        print('IA | consulta única da prévia. Etapa',goal,flush=True)
+        try:
+            result=api('https://api.openai.com/v1/responses',body,env('OPENAI_API_KEY'),timeout=8)
+            if result.get('status')!='completed': return None
+            parts=[p for m in result['output'] if m.get('type')=='message' for p in m['content']]
+            if len(parts)!=1 or parts[0].get('type')!='output_text': return None
+            answer=json.loads(parts[0]['text'])
+            if not isinstance(answer,dict) or set(answer)!={'id'}: return None
+            pick=answer['id']
+            if type(pick) is int and 1<=pick<=len(safe): return safe[pick-1][0]
+        except (RuntimeError,ValueError,OSError,KeyError,TypeError,AttributeError):
+            print('IA | resposta indisponível. Sem nova consulta.')
+        return None
 
 class Drive:
     base='https://www.googleapis.com/drive/v3/files'
