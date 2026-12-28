@@ -5,8 +5,13 @@ from services import check, is_video_document, ScreenAdvisor
 
 APP='com.instagram.android'
 PLAYER='com.android.gallery3d'
-PLAYER_PAUSE=(r"sleep 1; dumpsys window | grep -E 'mCurrentFocus=.*com\.android\.gallery3d/"
-              r"(com\.android\.gallery3d)?\.app\.MovieActivity' >/dev/null && input keyevent KEYCODE_MEDIA_PAUSE || true")
+# Filtre no aparelho. O nome de outras janelas não deve ir para os logs.
+PLAYER_FOCUS=(
+    "focus=$(dumpsys window 2>/dev/null | grep -E '^[[:space:]]*mCurrentFocus='); "
+    "test \"$(echo \"$focus\" | grep -c 'mCurrentFocus=')\" = 1 && "
+    r"""echo "$focus" | grep -Eq '[[:space:]]com\.android\.gallery3d/(com\.android\.gallery3d)?\.app\.MovieActivity([[:space:]}]|$)'""")
+PLAYER_PAUSE=('sleep 1; '+PLAYER_FOCUS+
+              ' && input keyevent KEYCODE_MEDIA_PAUSE && echo MPPaused || echo MPNoPause')
 TYPEABLE_CAPTION=re.compile(r'[a-zA-Z0-9 ._#!?,_-]+')
 
 def label(n):
@@ -105,6 +110,65 @@ def visible_boxes(nodes):
     return [(n,box) for n in nodes if n.get('visible-to-user')!='false'
             and (box:=bounds(n)) is not None]
 
+VIDEO_VIEWS={'android.widget.VideoView','android.view.SurfaceView','android.view.TextureView'}
+PLAYER_LAYOUTS={'android.widget.FrameLayout','android.widget.LinearLayout','android.widget.RelativeLayout',
+                'android.view.View','android.view.ViewGroup','com.android.internal.policy.DecorView'}
+
+def player_id(n):
+    return n.get('resource-id','').rsplit('/',1)[-1]
+
+def check_player_controls(nodes):
+    ids={player_id(n) for n in nodes}
+    video=sum(n.get('class') in VIDEO_VIEWS for n in nodes)
+    print('Player | elementos',len(nodes),'| áreas de vídeo',video,
+          '| surface_view',int('surface_view' in ids),'| raiz do filme',int('movie_view_root' in ids),
+          '| caixas',len(visible_boxes(nodes)),'| layouts',sum(n.get('class') in PLAYER_LAYOUTS for n in nodes),
+          '| clicáveis',sum(n.get('clickable')=='true' for n in nodes),flush=True)
+    check(nodes and all(n.get('package')==PLAYER for n in nodes),'Janela do Gallery3D não confirmada.')
+    text=' '.join(s for n in nodes for s in label(n) if s)
+    check(not re.search(r"can[’']?t play|cannot play|unable to play|não (?:foi |é )?possível reproduzir"
+                        r"|erro (?:ao|de) reprodu|vídeo incompatível",text),
+          'O player informou erro ao reproduzir o MP4. Confira a abertura em Downloads.')
+    check(not ids.intersection({'button1','button2','button3','alertTitle','message','parentPanel',
+                                'buttonPanel','alert_dialog','contentPanel','permission_allow_button'})
+          and not any(n.get('class','').endswith(('Dialog','EditText')) for n in nodes),
+          'Janela de aviso sobre o vídeo. Confira o player no aparelho.')
+
+def player_center(nodes,shell):
+    """Escolhe um único centro com base na tela atual, sem coordenadas do print."""
+    boxes=visible_boxes(nodes)
+    video=[(n,b) for n,b in boxes if player_id(n)=='surface_view' or n.get('class') in VIDEO_VIEWS]
+    roots=[(n,b) for n,b in boxes if player_id(n)=='movie_view_root']
+    if video or roots:
+        method='vídeo' if video else 'raiz do filme'
+        areas=video or roots
+        check(all(n.get('enabled')=='true' for n,_ in areas),'Área do player desativada.')
+        centers={((l+r)//2,(t+b)//2) for _,(l,t,r,b) in areas}
+        check(len(centers)==1,'Mais de uma área possível no player.')
+        x,y=centers.pop()
+    else:
+        # Algumas versões publicam apenas os contêineres em tela cheia.
+        # Confira o tamanho lógico atual e recuse painéis pequenos ou com ações.
+        check(boxes and all(n.get('class') in PLAYER_LAYOUTS and n.get('clickable')!='true'
+                            and n.get('enabled')=='true' and not any(label(n)) for n in nodes),
+              'O player não expôs uma área de vídeo ou uma janela vazia reconhecível.')
+        sizes=re.findall(r'(?im)^\s*(Physical|Override) size:\s*(\d{2,5})x(\d{2,5})\s*$',shell('wm size'))
+        dims={key.lower():(int(w),int(h)) for key,w,h in sizes}
+        size=dims.get('override') or dims.get('physical')
+        check(size,'Tamanho da tela do Android indisponível.')
+        frames={(l,t,r,b) for _,(l,t,r,b) in boxes for w,h in {size,size[::-1]}
+                if l<=w*.05 and t<=h*.12 and w*.95<=r<=w and h*.88<=b<=h}
+        check(frames,'Janela do player sem tamanho compatível com a tela.')
+        l,t,r,b=max(frames,key=lambda p:(p[2]-p[0])*(p[3]-p[1]))
+        x,y=(l+r)//2,(t+b)//2
+        method='janela em tela cheia'
+    for n,(l,t,r,b) in boxes:
+        if l<=x<r and t<=y<b and n.get('class') not in VIDEO_VIEWS and player_id(n) not in ('surface_view','movie_view_root'):
+            check(n.get('clickable')!='true' and n.get('class') not in ('android.widget.Button','android.widget.ImageButton'),
+                  'Controle sobre o centro do vídeo. Toque cancelado.')
+    print('Player | centro identificado via',method,flush=True)
+    return x,y
+
 def first_recent_photo(nodes):
     # Exija a célula superior esquerda abaixo do título. Se ela estiver
     # ausente ou for uma câmera/vídeo, não avance para outra posição.
@@ -169,8 +233,18 @@ MAX_BLOCKS=16
 class ScreenError(Exception):
     """Mensagem controlada, sem o XML ou a saída bruta do aparelho."""
 
-def capture_command(path,chunked):
-    option='--compressed ' if chunked else ''
+class PlayerBlocked(ScreenError):
+    """O comando de revelar os controles não pôde ser confirmado."""
+
+def reveal_player(x,y):
+    # A barra pode sumir em 2,5 s. Faça o toque, a pausa e a captura na
+    # mesma chamada ao Android. Uma releitura do XML nunca repete o toque.
+    return (PLAYER_FOCUS+' || { echo MPERR:FOCUS; exit 0; }; '
+            f'input tap {x:d} {y:d} || {{ echo MPERR:TAP; exit 0; }}; '
+            'sleep 0.2; input keyevent KEYCODE_MEDIA_PAUSE || true; ')
+
+def capture_command(path,chunked,detailed=False):
+    option='--compressed ' if chunked and not detailed else ''
     cleanup='rm -f "$f"' if chunked else 'rm -f "$f" "$f.bin"'
     send=f'head -c {BLOCK} "$f.bin"' if chunked else 'cat "$f.bin"'
     # Alguns clientes de exeCommand só aceitam comandos em uma linha.
@@ -196,6 +270,10 @@ def unpack_block(raw,index):
             'UNAVAILABLE':'UIAutomator indisponível', 'LARGE':'XML acima de 1 MiB'}
     if not raw: raise ScreenError('resposta vazia do PhoneGrid')
     error=re.search(r'MPERR:([A-Z]+)',raw)
+    if error and error[1]=='FOCUS':
+        raise PlayerBlocked('MovieActivity fora de foco ou foco indisponível. Toque central cancelado')
+    if error and error[1]=='TAP':
+        raise PlayerBlocked('O Android não confirmou o toque no centro do vídeo')
     if error: raise ScreenError(errors.get(error[1],'falha na captura'))
     header=re.search(r'MPUI:([GX]):\s*(\d{1,8}):(\d{1,3}):',raw)
     if not header or int(header[3])!=index or raw.count('MPUI:')!=1:
@@ -252,10 +330,12 @@ class Instagram:
         self.shell=phone.shell
         self.user=user
         self.advisor=ScreenAdvisor()
-    def _capture(self,chunked,allow_resolver=False,player=False):
+    def _capture(self,chunked,allow_resolver=False,player=False,reveal=None):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
         try:
-            fmt,size,data=unpack_block(self.shell(capture_command(path,chunked)),0)
+            cmd=capture_command(path,chunked,detailed=reveal is not None)
+            if player and reveal is not None: cmd=reveal_player(*reveal)+cmd
+            fmt,size,data=unpack_block(self.shell(cmd),0)
             if not 0<size<=MAX_XML: raise ScreenError('tamanho de captura inválido')
             if chunked:
                 if size>BLOCK*MAX_BLOCKS: raise ScreenError('captura acima do limite de blocos')
@@ -281,14 +361,19 @@ class Instagram:
                 except (OSError,RuntimeError):
                     print('Aviso. Não foi possível confirmar a remoção da captura temporária.')
 
-    def screen(self,step='Instagram',allow_resolver=False,player=False):
+    def screen(self,step='Instagram',allow_resolver=False,player=False,reveal=None):
         for attempt in (1,2):
-            time.sleep(3 if attempt==1 else 2)
+            point=reveal if attempt==1 else None
+            if point is None: time.sleep(3 if attempt==1 else 2)
             try:
                 # Na prévia pelo player, use blocos já na primeira leitura das telas grandes.
-                blocks=attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
+                # Preserve a leitura completa feita logo após o toque, mesmo se
+                # a barra desaparecer enquanto o PhoneGrid devolve os blocos.
+                blocks=point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
                                        step in ('perfil','editor do Reel','Novo reel','conferência da legenda'))
-                return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player)
+                return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player,reveal=point)
+            except PlayerBlocked as exc:
+                raise RuntimeError(str(exc)) from None
             except ScreenError as exc:
                 print(f'Tela | {step} | tentativa {attempt}/2 | {exc}',flush=True)
                 if attempt==2:
@@ -348,9 +433,11 @@ class Instagram:
               and re.search(r'Status:\s*ok\b',result,re.I),
               'Não foi possível iniciar o player Gallery3D com o vídeo. Confira o app de vídeo do aparelho.')
         # No Gallery3D, pausar revela os controles e evita que sumam durante a leitura.
-        self.shell(PLAYER_PAUSE)
+        if 'MPPaused' not in self.shell(PLAYER_PAUSE):
+            print('Player | comando de pausa inicial sem confirmação.',flush=True)
         nodes=self.screen('controles do player',player=True)
         for attempt in range(2):
+            check_player_controls(nodes)
             shortcut=[n for n in nodes if n.get('enabled')=='true' and
                       any(re.fullmatch(r'(?:(?:compartilhar (?:com|via)|share (?:with|via)) )?'
                                        r'(?:instagram[, ]+)?reels?(?: do instagram)?',s) for s in label(n))]
@@ -367,13 +454,9 @@ class Instagram:
             if expand:
                 self.tap(unique(expand,'menu de compartilhamento do player'))
                 break
-            check(attempt==0,'Controles de compartilhamento ausentes no player.')
-            surface=unique(find(nodes,[],['surface_view']),'superfície do vídeo')
-            check(not find(nodes,[],['button1','button2','button3','alertTitle']),
-                  'Há uma janela sobre o player. Confira o aparelho.')
-            self.tap(surface)
-            self.shell(PLAYER_PAUSE)
-            nodes=self.screen('controles do player',player=True)
+            check(attempt==0,'Nenhum atalho Reels ou menu de compartilhar após o toque no player.')
+            center=player_center(nodes,self.shell)
+            nodes=self.screen('controles após toque central',player=True,reveal=center)
         for expanded in (False,True):
             nodes=self.screen('menu do player',allow_resolver=True,player=True)
             formats=find(nodes,['feed','stories','instagram stories','instagram feed'])

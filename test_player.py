@@ -3,11 +3,17 @@ import contextlib
 import io
 import json
 import os
+import random
+import re
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import test_capa as base
-from instagram import Instagram, PLAYER, PLAYER_PAUSE, parse_screen, ScreenError
+from instagram import (Instagram, PLAYER, PLAYER_PAUSE, parse_screen, ScreenError,
+                       player_center, check_player_controls, reveal_player)
 from main import run
 from services import ScreenAdvisor
 from test_capa import EDITOR, HINT, COVER, PICKER, TOOLS, summary
@@ -36,6 +42,8 @@ EXPAND=player(node('Compartilhar com Mensagens','android:id/default_activity_but
 MORE=player(node('Bluetooth'),node('Mensagens'),node('Quick Share'),node('Ver tudo',bounds='[160,180][314,218]'))
 FULL=player(node('Messages'),node('Feed'),node('Stories'),button('Reels'))
 SURFACE=player(node('','surface_view','android.widget.VideoView','[0,40][320,740]'))
+BLANK=player(node('','','android.widget.FrameLayout','[0,0][720,1512]'),
+             node('','android:id/content','android.widget.FrameLayout','[0,40][720,1512]'))
 FAVORITE='input tap 300 56'
 MENU='input tap 254 56'
 
@@ -50,6 +58,8 @@ class PlayerTests(unittest.TestCase):
         self.screens.pop()  # abertura e perfil, seguidos pela tela específica de cada teste
         self.starts=[]
         self.status='Status: ok\nActivity: com.android.gallery3d/.app.MovieActivity'
+        self.resolution='Physical size: 1080x2400\nOverride size: 720x1600'
+        self.reveal_error=''
 
     def shell(self,cmd):
         if cmd.startswith('am start '):
@@ -59,7 +69,15 @@ class PlayerTests(unittest.TestCase):
             self.assertNotIn('android.intent.extra.TEXT',cmd)
             self.starts.append(cmd)
             return self.status
-        if cmd==PLAYER_PAUSE or cmd.startswith('rm -f /data/local/tmp/meme_'): return ''
+        if cmd==PLAYER_PAUSE: return 'MPPaused'
+        if cmd=='wm size': return self.resolution
+        if cmd.startswith('rm -f /data/local/tmp/meme_'): return ''
+        if 'uiautomator dump' in cmd and 'input tap' in cmd:
+            self.assertLess(cmd.index('mCurrentFocus'),cmd.index('input tap'))
+            self.assertLess(cmd.index('input tap'),cmd.index('KEYCODE_MEDIA_PAUSE'))
+            self.assertLess(cmd.index('KEYCODE_MEDIA_PAUSE'),cmd.index('uiautomator dump'))
+            if self.reveal_error: return self.reveal_error
+            self.actions.append(re.search(r'input tap \d+ \d+',cmd)[0])
         if cmd.startswith('cmd package query-activities'): self.fail('Não esperado no modo player')
         return base.CoverPreviewTests.shell(self,cmd)
 
@@ -82,6 +100,61 @@ class PlayerTests(unittest.TestCase):
         self.preview()
         self.assertEqual(self.actions[:4],[PROFILE_TAP,'input tap 160 390',FAVORITE,NEXT_TAP])
         self.assertEqual(len(self.starts),1)
+
+    def test_blank_player_without_surface_id_through_cover(self):
+        self.screens.extend([BLANK,EXPAND,MORE,FULL,EDITOR,summary(HINT),summary(),COVER,PICKER,COVER,summary()])
+        self.preview()
+        self.assertEqual(self.actions[:6],[PROFILE_TAP,'input tap 360 756',MENU,'input tap 237 199',
+                                           REELS_TAP,NEXT_TAP])
+        self.assertIn('janela em tela cheia',self.log.getvalue())
+        self.assertIn('surface_view 0',self.log.getvalue())
+        self.api.assert_not_called()
+
+    def test_video_classes_and_movie_root_without_surface_id(self):
+        for klass,resource in [('android.widget.VideoView',''),('android.view.SurfaceView','outro'),
+                               ('android.view.TextureView',''),('android.widget.RelativeLayout','movie_view_root')]:
+            with self.subTest(klass=klass):
+                self.screens=[player(node('',resource,klass,'[8,84][1080,1810]')),SHORTCUT]
+                self.actions=[]
+                Instagram(self.phone,'teste')._player_target(DOC)
+                self.assertEqual(self.actions,['input tap 544 947',FAVORITE])
+        self.assertFalse(any(c.args[0]=='wm size' for c in self.phone.shell.call_args_list))
+
+    def test_focus_lost_or_tap_rejected_no_retry(self):
+        for error in ('MPERR:FOCUS','MPERR:TAP'):
+            self.reveal_error=error
+            self.screens=[BLANK]
+            with self.assertRaisesRegex(RuntimeError,'foco|toque'):
+                Instagram(self.phone,'teste')._player_target(DOC)
+            self.assertEqual(self.actions,[])
+
+    def test_alert_before_sharing_and_no_private_info_logged(self):
+        self.screens.append(player(node('DADO_PRIVADO','android:id/message'),node('OK','android:id/button1'),
+                                   node('Compartilhar com Reels','android:id/default_activity_button')))
+        with self.assertRaisesRegex(RuntimeError,'aviso') as caught: self.preview()
+        self.assertNotIn('DADO_PRIVADO',self.log.getvalue()+str(caught.exception))
+        self.assertIn('Desligamento confirmado',self.log.getvalue())
+        self.assertEqual(self.actions,[PROFILE_TAP])
+
+    def test_missing_controls_after_tap_is_terminal(self):
+        self.screens.extend([BLANK,BLANK])
+        with self.assertRaisesRegex(RuntimeError,'após o toque'): self.preview()
+        self.assertEqual(self.actions,[PROFILE_TAP,'input tap 360 756'])
+        self.assertEqual(len(self.starts),1)
+        self.assertIn('Desligamento confirmado',self.log.getvalue())
+
+    def test_playback_failure_or_ambiguous_nodes_no_taps(self):
+        video=node('','','android.widget.VideoView','[0,40][720,1500]')
+        for screen in (player(node('Não é possível reproduzir este vídeo'),video),
+                       player(video,node('','','android.view.TextureView','[0,40][320,520]')),
+                       player(video,button('DADO_PRIVADO','[310,701][410,800]')),
+                       player(node('','','android.widget.FrameLayout','[0,40][320,520]')),
+                       player(node('','','android.widget.FrameLayout','[0,0][720,1600]'),button('Outro')),
+                       player(video.replace('enabled="true"','enabled="false"'))):
+            with self.subTest(screen=screen):
+                self.screens=[screen]
+                with self.assertRaises(RuntimeError): Instagram(self.phone,'teste')._player_target(DOC)
+                self.assertEqual(self.actions,[])
 
     def test_unknown_player_never_opens_another_app(self):
         self.status='Error type 3\nError: Activity class does not exist.'
@@ -159,6 +232,70 @@ class PlayerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'avançar no editor'): self.preview()
         self.assertEqual(self.actions,[PROFILE_TAP,FAVORITE])
         self.assertIn('Desligamento confirmado',self.log.getvalue())
+
+
+class PlayerCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch('instagram.time.sleep'))
+        self.log=self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def test_fullscreen_landscape_and_missing_size(self):
+        screen=player(node('','','android.widget.FrameLayout','[0,0][1830,1080]'))
+        nodes=parse_screen('X',screen,player=True)
+        check_player_controls(nodes)
+        self.assertEqual(player_center(nodes,Mock(return_value='Physical size: 1080x1920')),(915,540))
+        for reply in ('','permission denial','Physical size: 360x780'):
+            with self.assertRaises(RuntimeError): player_center(nodes,Mock(return_value=reply))
+
+    def test_shell_checks_actual_focus_and_exact_activity(self):
+        cmd="sleep() { :; }; dumpsys() { echo \"$FOCUS\"; }; input() { echo input \"$@\"; }; "
+        prefix='  mCurrentFocus=Window{a34 u0 '
+        for focus in ('',prefix+'com.instagram.android/.Home}',prefix+PLAYER+'/.app.MovieActivity2}',
+                      prefix+PLAYER+'/.app.MovieActivity}\n  mCurrentFocus=null'):
+            out=subprocess.check_output(['/bin/sh','-c',cmd+reveal_player(5,8)+'echo capture'],
+                                        env=dict(os.environ,FOCUS=focus),text=True)
+            self.assertEqual(out.strip(),'MPERR:FOCUS')
+        for component in (PLAYER+'/.app.MovieActivity',PLAYER+'/'+PLAYER+'.app.MovieActivity'):
+            out=subprocess.check_output(['/bin/sh','-c',cmd+reveal_player(5,8)+'echo capture'],
+                                        env=dict(os.environ,FOCUS=prefix+component+'}'),text=True)
+            self.assertEqual(out.splitlines(),['input tap 5 8','input keyevent KEYCODE_MEDIA_PAUSE','capture'])
+
+    def run_reveal(self,data,truncate):
+        folder=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source=folder/'screen'
+        source.write_bytes(data)
+        setup="""sleep() { :; }
+dumpsys() { echo '  mCurrentFocus=Window{foo u0 com.android.gallery3d/.app.MovieActivity}'; }
+input() { echo "$@" >> "$ACTIONS"; }
+uiautomator() { for arg in "$@"; do out="$arg"; done; cat "$FIXTURE" > "$out"; }
+"""
+        actions=folder/'actions'
+        def shell(cmd):
+            cmd=cmd.replace('/data/local/tmp/',str(folder)+'/')
+            out=subprocess.check_output(['/bin/sh','-c',setup+cmd],timeout=5,text=True,
+                                        env=dict(os.environ,ACTIONS=str(actions),FIXTURE=str(source)))
+            return out[:55] if truncate and 'input tap' in cmd else out[:1024]
+        phone=Mock()
+        phone.shell.side_effect=shell
+        nodes=Instagram(phone,'teste').screen('controles após toque central',player=True,reveal=(360,756))
+        self.assertEqual(nodes[0].get('content-desc'),'Compartilhar com Reels')
+        self.assertEqual(actions.read_text().splitlines(),['tap 360 756','keyevent KEYCODE_MEDIA_PAUSE'])
+        self.assertEqual(set(folder.iterdir()),{source,actions})
+        return [c.args[0] for c in phone.shell.call_args_list]
+
+    def test_truncated_capture_does_not_repeat_gesture(self):
+        commands=self.run_reveal(SHORTCUT,True)
+        self.assertEqual(sum('uiautomator dump' in c for c in commands),2)
+        self.assertIn('cortada',self.log.getvalue())
+
+    def test_large_toolbar_uses_same_snapshot_across_blocks(self):
+        data=SHORTCUT.replace(b'</hierarchy>',node(random.Random(3).randbytes(2300).hex())
+                              .replace('com.instagram.android',PLAYER).encode()+b'</hierarchy>')
+        commands=self.run_reveal(data,False)
+        self.assertEqual(sum('uiautomator dump' in c for c in commands),1)
+        self.assertTrue(any('dd if=' in c for c in commands))
+        self.assertNotIn('--compressed',commands[0])
+        self.assertNotIn('cortada',self.log.getvalue())
 
 
 class AdvisorTests(unittest.TestCase):

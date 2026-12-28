@@ -1,6 +1,6 @@
-MEME PILOTO 2.9
+MEME PILOTO 2.10
 
-Se já usa a V2.8, preserve o volume e os segredos. Siga “Prévia depois de confirmar o MP4 por Documentos” no README.md. O primeiro teste pelo player usa IA_TELA=NAO e não precisa de chave da OpenAI.
+Se já usa a V2.9, preserve o volume e os segredos. Atualize main.py e instagram.py com MODO=pausa. Use um TESTE_ID inédito, por exemplo previa-v210-01. Siga “Prévia depois de confirmar o MP4 por Documentos” no README.md. O primeiro teste pelo player usa IA_TELA=NAO e não precisa de chave da OpenAI.
 
 1. Abra README.md para consultar o passo a passo completo.
 2. No GitHub privado, envie o conteúdo extraído com Dockerfile e railway.toml na raiz.
