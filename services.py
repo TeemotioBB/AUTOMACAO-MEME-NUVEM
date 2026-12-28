@@ -154,13 +154,58 @@ class Phone:
             time.sleep(4)
             if self.shell('md5sum '+path+' 2>/dev/null || true').startswith(digest+' '): break
         else: raise RuntimeError('Transferência sem confirmação no Android')
-        self.shell('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://'+path)
-        for _ in range(8):
-            time.sleep(2)
-            out=self.shell('content query --uri '+base+' --projection _id:_display_name --where "_display_name=\''+name+'\'"')
-            rows=re.findall(r'\b_id=(\d+)\b',out)
-            if len(rows)==1 and name in out: return base+'/'+rows[0]
-        raise RuntimeError('Galeria não reconheceu o arquivo')
+        print('Arquivo recebido e conferido no Android.')
+        return self.gallery(name,digest)
+
+    def reuse(self,name,digest):
+        check(re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',name),'Nome de teste inválido')
+        self.path='/sdcard/Download/'+name
+        out=self.shell('md5sum '+self.path+' 2>/dev/null || true')
+        check(out.startswith(digest+' '),'Cópia ausente ou diferente do MP4 do Drive. Nenhum reenvio.')
+        print('Cópia anterior conferida. Sem novo envio.')
+        return self.gallery(name,digest)
+
+    def gallery(self,name,digest):
+        check(re.fullmatch(r'meme_[a-f0-9]{16}\.(mp4|png)',name),'Nome inválido')
+        path='/storage/emulated/0/Download/'+name
+        kind='images' if name.endswith('.png') else 'video'
+        root='content://media/external/'
+        base=root+kind+'/media'
+        def query(collection):
+            # Filtra no aparelho para não registrar dados dos outros arquivos.
+            out=self.shell('content query --uri '+collection+' --projection _id:_display_name 2>&1 | grep -iF -e '+name+' -e Exception -e "Error while" -e "Permission Denial" || true')
+            if re.search('exception|permission denial|error while',out,re.I):
+                print('Consulta recusada ou indisponível em',collection.rsplit('/',1)[-1])
+            ids=set()
+            for line in out.splitlines():
+                if not re.search(r'_display_name\s*=\s*'+re.escape(name)+r'(?=,|\s*$)',line): continue
+                match=re.search(r'\b_id\s*=\s*(\d+)\b',line)
+                if match: ids.add(match[1])
+            check(len(ids)<=1,'Mais de um registro para o mesmo nome. Confira a galeria.')
+            return next(iter(ids),None)
+        for i in range(3):
+            if i==1:
+                print('Solicitando indexação pelo caminho completo.')
+                self.shell('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://'+path)
+                time.sleep(2)
+            if i==2:
+                print('Tentando varredura individual pelo MediaStore.')
+                try: self.shell('content call --uri content://media --method scan_file --arg '+path+' 2>&1 || true')
+                except RuntimeError: print('Varredura individual indisponível.')
+                time.sleep(3)
+            row=query(base)
+            if row:
+                uri=base+'/'+row
+                verified=self.shell('content read --uri '+uri+' 2>/dev/null | md5sum')
+                if verified.startswith(digest+' '):
+                    print('Registro de mídia confirmado por conteúdo.')
+                    return uri
+                details=self.shell('content query --uri '+uri+' --projection _data')
+                if re.search(r'_data='+re.escape(path)+r'(?=,|\s*$)',details): return uri
+                raise RuntimeError('Registro encontrado, mas a leitura e o caminho não confirmaram o arquivo.')
+        for key in ('downloads','file'):
+            print('Registro em '+key, 'encontrado' if query(root+key) else 'ausente ou inacessível')
+        raise RuntimeError('Arquivo íntegro no Android, sem registro único na coleção '+kind+'.')
     def clean(self,uri,digest,name=None):
         if name:
             check(re.fullmatch(r'meme_[a-f0-9]{16}\.png',name),'Capa inválida')

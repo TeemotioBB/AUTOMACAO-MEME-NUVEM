@@ -35,17 +35,25 @@ def run(db,drive,phone,mode,day):
     check(re.fullmatch('[a-z0-9._]{1,30}',user),'Confira o @')
     if mode=='publicar':
         check(env('AUTORIZAR')=='PUBLICAR @'+user,'Confirme o perfil em AUTORIZAR')
-    video=drive.download(f)
+    reuse=os.getenv('REUSAR_MP4','').strip() if mode in ('galeria','previa') else ''
+    if reuse:
+        check(re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',reuse),'Confira REUSAR_MP4')
+        name=reuse
+    else:
+        video=drive.download(f)
     print('Arquivo Android',name,'| referência',marker,flush=True)
     def state(status):
         db.execute('UPDATE fila SET estado=? WHERE dia=?',(status,day))
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
-    print('V2.2 | Iniciando sessão do PhoneGrid.')
+    print('V2.3 | Iniciando sessão do PhoneGrid.')
     with phone.session():
-        phone.stage(video,name)
-        uri=phone.transfer(video,name,f['md5Checksum'])
+        if reuse:
+            uri=phone.reuse(name,f['md5Checksum'])
+        else:
+            phone.stage(video,name)
+            uri=phone.transfer(video,name,f['md5Checksum'])
         cover_name=None
         if cover:
             cover_name=name.replace('.mp4','.png')
