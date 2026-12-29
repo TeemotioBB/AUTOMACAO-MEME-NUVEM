@@ -1,0 +1,44 @@
+PHONEGRID 3.2.1 • PRÉVIA DO REEL SEM API DA META E SEM IA
+
+Use o projeto Android que já rodou a V3.1. Não misture com o pacote da Meta.
+Não precisa mudar o tipo da conta do Instagram.
+
+1. Antes de trocar os arquivos, aplique MODO=pausa e AUTORIZAR=NAO no Railway.
+   Preserve o volume /data. Confira no PhoneGrid a proxy do aparelho que
+   corresponde ao PHONE_ID. Se a saída pela proxy for obrigatória, confirme
+   o funcionamento dela no aparelho antes do teste. O robô não verifica o IP
+   nem bloqueia o tráfego se a proxy cair. O Railway continua acessando o
+   Drive e a API de controle do PhoneGrid pela rede do próprio Railway.
+
+2. Extraia o ZIP e atualize main.py e instagram.py na raiz do projeto V3.1.
+   Os arquivos de teste e instruções podem ser copiados junto. Aguarde a
+   implantação em pausa. Não é preciso trocar o Dockerfile da V3.1.
+
+3. Confira se a capa desejada ainda é a primeira foto de Recentes e se o
+   MP4 verificado continua em Downloads. Mantenha LEGENDA_REEL e os demais
+   valores privados da V3.1. Para o teste, use uma legenda sem acentos nem
+   emojis. Não cole senhas, tokens ou chaves no chat nem no repositório.
+
+4. Apenas quando quiser fazer uma prévia no aparelho, aplique estas variáveis
+   no Railway. Isso pode consumir saldo do PhoneGrid e recursos do Railway.
+
+MODO=previa
+TESTE_ID=previa-v321-01
+AUTORIZAR=NAO
+LIMPAR=NAO
+IA_VISAO=NAO
+IA_TELA=NAO
+CAPA=PRIMEIRA
+VIA_DOWNLOADS=SIM
+VIA_PLAYER=SIM
+DOCUMENTOS_DIRETO=SIM
+REUSAR_MP4=meme_b180403edc7ac960.mp4
+
+5. Com o volume preservado, o mesmo TESTE_ID não inicia uma segunda prévia.
+   Confira no log “V3.2.1”, “texto completo confirmado em Novo reel”,
+   “Prévia validada” e “Desligamento confirmado”. A prévia para antes de
+   Compartilhar e não agenda uma publicação. A foto é escolhida pela posição.
+   Se o desligamento não aparecer, confira diretamente o PhoneGrid.
+
+6. Depois, volte a MODO=pausa. Se interromper, não repita no escuro.
+   Guarde as linhas de log desde Avançar até o fim, sem segredos.
