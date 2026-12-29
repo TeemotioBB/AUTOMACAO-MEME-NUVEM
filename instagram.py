@@ -2,7 +2,8 @@
 import base64, gzip, io, os, re, secrets, time, zlib
 import xml.etree.ElementTree as ET
 import visao
-from services import check, is_video_document, ScreenAdvisor, DOCUMENT_BASE, REEL_MODE, PLAYER_MODES, reel_authorization
+from services import (check, is_video_document, ScreenAdvisor, DOCUMENT_BASE, REEL_MODE,
+                      PLAYER_MODES, reel_authorization, auto_preview)
 
 APP='com.instagram.android'
 PLAYER='com.android.gallery3d'
@@ -734,9 +735,10 @@ def visual_point(stage,reading,nodes,caption=None,confirm_advance=None):
 
 
 class Instagram:
-    def __init__(self,phone,user):
+    def __init__(self,phone,user,*,auto_name=None):
         self.shell=phone.shell
         self.user=user
+        self.auto_name=auto_name
         self.advisor=ScreenAdvisor()
         self.vision=visao.Vision(phone)
         self.ready_caption=None
@@ -910,6 +912,9 @@ class Instagram:
         # A conferência no shell não prova que o player consegue ler a URI.
         # Abra pelo app Arquivos para o Android cuidar do encaminhamento.
         name=os.getenv('REUSAR_MP4','').strip()
+        if name=='AUTO':
+            check(auto_preview() and self.auto_name,'AUTO | Sem arquivo verificado para a prévia.')
+            name=self.auto_name
         check(os.getenv('MODO') in PLAYER_MODES and os.getenv('LIMPAR','NAO')=='NAO'
               and os.getenv('DOCUMENTOS_DIRETO')=='SIM' and is_video_document(uri)
               and uri==DOCUMENT_BASE+name,'MP4 de Downloads divergente da cópia conferida.')

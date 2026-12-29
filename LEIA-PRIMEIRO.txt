@@ -1,9 +1,10 @@
-MEME PILOTO 3.2.1
+MEME PILOTO 3.2.2
 
 Para a prévia sem IA no PhoneGrid, comece por PREVIA-PHONEGRID.txt.
 
-Se usa a V3.1, deixe MODO=pausa e AUTORIZAR=NAO durante a troca.
-A correção da legenda altera main.py e instagram.py. Confira 04-REEL.txt.
+Se usa a V3.1 ou a V3.2.1, deixe MODO=pausa e AUTORIZAR=NAO durante a troca.
+Atualize main.py, services.py e instagram.py juntos.
+Na prévia, REUSAR_MP4=AUTO acompanha o primeiro MP4 da fila do Drive.
 Esta versão é exclusiva do PhoneGrid. Não misture com a integração da Meta.
 
 Se já usa a V3.0, siga 04-REEL.txt. MODO=previa para antes de Compartilhar.

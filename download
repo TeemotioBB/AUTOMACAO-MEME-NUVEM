@@ -1,0 +1,6 @@
+*.json
+.env*
+*.db*
+*.lock
+__pycache__/
+*.mp4

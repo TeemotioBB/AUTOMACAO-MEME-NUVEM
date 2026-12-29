@@ -1,29 +1,26 @@
-PHONEGRID 3.2.1 • PRÉVIA DO REEL SEM API DA META E SEM IA
+PHONEGRID 3.2.2 • PRÉVIA DO PRIMEIRO MP4 DA FILA SEM PUBLICAR
 
-Use o projeto Android que já rodou a V3.1. Não misture com o pacote da Meta.
-Não precisa mudar o tipo da conta do Instagram.
+1. No Railway, deixe MODO=pausa e AUTORIZAR=NAO enquanto atualiza.
+   Preserve o volume /data e as variáveis privadas. Se alguma chave já
+   foi compartilhada, substitua-a antes de continuar.
 
-1. Antes de trocar os arquivos, aplique MODO=pausa e AUTORIZAR=NAO no Railway.
-   Preserve o volume /data. Confira no PhoneGrid a proxy do aparelho que
-   corresponde ao PHONE_ID. Se a saída pela proxy for obrigatória, confirme
-   o funcionamento dela no aparelho antes do teste. O robô não verifica o IP
-   nem bloqueia o tráfego se a proxy cair. O Railway continua acessando o
-   Drive e a API de controle do PhoneGrid pela rede do próprio Railway.
+2. Extraia o ZIP completo e mantenha o Dockerfile e railway.toml na raiz.
+   Quem usa a V3.2.1 pode atualizar só main.py, services.py e instagram.py.
+   Não misture arquivos do projeto da Meta. Aguarde a implantação em pausa.
 
-2. Extraia o ZIP e atualize main.py e instagram.py na raiz do projeto V3.1.
-   Os arquivos de teste e instruções podem ser copiados junto. Aguarde a
-   implantação em pausa. Não é preciso trocar o Dockerfile da V3.1.
+3. Confira se quer testar o primeiro MP4 disponível da pasta do Drive.
+   É o mais antigo por data de criação que ainda não consta na fila local.
+   Confira a legenda LEGENDA_REEL, a primeira foto em Recentes, o perfil
+   conectado e a proxy no PhoneGrid. Deixe o aparelho desligado.
+   O programa não confere o IP de saída nem bloqueia uma queda da proxy.
 
-3. Confira se a capa desejada ainda é a primeira foto de Recentes e se o
-   MP4 verificado continua em Downloads. Mantenha LEGENDA_REEL e os demais
-   valores privados da V3.1. Para o teste, use uma legenda sem acentos nem
-   emojis. Não cole senhas, tokens ou chaves no chat nem no repositório.
-
-4. Apenas quando quiser fazer uma prévia no aparelho, aplique estas variáveis
-   no Railway. Isso pode consumir saldo do PhoneGrid e recursos do Railway.
+4. Mantenha as demais variáveis do Railway. Quando quiser fazer o teste,
+   aplique estes valores juntos. A prévia pode consumir saldo do PhoneGrid
+   e recursos do Railway. Não há chamada à OpenAI com estas opções.
 
 MODO=previa
-TESTE_ID=previa-v321-01
+TESTE_ID=previa-v322-01
+REUSAR_MP4=AUTO
 AUTORIZAR=NAO
 LIMPAR=NAO
 IA_VISAO=NAO
@@ -32,13 +29,26 @@ CAPA=PRIMEIRA
 VIA_DOWNLOADS=SIM
 VIA_PLAYER=SIM
 DOCUMENTOS_DIRETO=SIM
-REUSAR_MP4=meme_b180403edc7ac960.mp4
 
-5. Com o volume preservado, o mesmo TESTE_ID não inicia uma segunda prévia.
-   Confira no log “V3.2.1”, “texto completo confirmado em Novo reel”,
-   “Prévia validada” e “Desligamento confirmado”. A prévia para antes de
-   Compartilhar e não agenda uma publicação. A foto é escolhida pela posição.
-   Se o desligamento não aparecer, confira diretamente o PhoneGrid.
+5. Se o serviço agendado não iniciar com a implantação, execute uma vez.
+   O volume guarda o TESTE_ID para evitar repetições. Procure no log
+   “V3.2.2”, “AUTO | MP4 verificado em Downloads”, “Prévia validada”
+   e “Desligamento confirmado”. Depois volte a MODO=pausa. Se não houver
+   confirmação de desligamento, confira o aparelho no PhoneGrid.
 
-6. Depois, volte a MODO=pausa. Se interromper, não repita no escuro.
-   Guarde as linhas de log desde Avançar até o fim, sem segredos.
+O QUE MUDA COM AUTO
+
+O nome em Downloads agora depende do conteúdo do MP4 selecionado. Na primeira
+vez, o programa pode enviar uma nova cópia mesmo se existir outra com nome
+antigo. As anteriores ficam no aparelho. Se a cópia calculada já estiver
+correta, o robô a reutiliza. Se houver conteúdo diferente no mesmo nome,
+erro de leitura ou resposta incerta, ele para sem substituir o arquivo.
+
+A prévia valida o MP4 pelo conteúdo, abre o título exato em Downloads e
+tenta preparar a legenda e a capa. Ela para antes de Compartilhar e não
+marca o vídeo como publicado. Para outro teste, use outro TESTE_ID.
+A prévia não avança a fila sozinha. AUTO não autoriza publicação.
+
+Se preferir conferir somente uma cópia fixa, use em REUSAR_MP4 o nome
+Android exato do vídeo da vez. Ele deve corresponder ao primeiro MP4 da fila.
+Não renomeie o arquivo antigo para tentar fazê-lo passar na conferência.

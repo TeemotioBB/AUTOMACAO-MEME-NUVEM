@@ -147,6 +147,18 @@ class MediaDisconnected(RuntimeError):
 
 DOCUMENT_BASE='content://com.android.externalstorage.documents/document/primary%3ADownload%2F'
 
+def auto_mp4(digest):
+    """Nome estável por conteúdo. As conferências usam a soma completa."""
+    check(isinstance(digest,str) and re.fullmatch('[a-f0-9]{32}',digest)
+          and digest!=hashlib.md5(b'').hexdigest(),'AUTO | MP4 sem conteúdo ou sem soma válida no Drive.')
+    return 'meme_'+digest[:16]+'.mp4'
+
+def auto_preview():
+    return (os.getenv('MODO')=='previa' and os.getenv('REUSAR_MP4','').strip()=='AUTO'
+            and os.getenv('AUTORIZAR','NAO')=='NAO' and os.getenv('LIMPAR','NAO')=='NAO'
+            and os.getenv('CAPA','NAO') in ('NAO','PRIMEIRA')
+            and all(os.getenv(k)=='SIM' for k in ('VIA_DOWNLOADS','VIA_PLAYER','DOCUMENTOS_DIRETO')))
+
 def is_video_document(uri):
     return isinstance(uri,str) and bool(re.fullmatch(
         re.escape(DOCUMENT_BASE)+r'meme_[a-f0-9]{16}\.mp4',uri))
@@ -255,11 +267,32 @@ class Phone:
         print('Arquivo recebido e conferido no Android.')
         return self.gallery(name,digest)
 
+    def auto_copy(self,digest):
+        """Somente uma confirmação explícita de ausência permite novo envio."""
+        check(auto_preview(),'AUTO exige prévia pelo app Arquivos, sem publicação nem limpeza.')
+        name=auto_mp4(digest)
+        self.path='/sdcard/Download/'+name
+        out=self.shell('d=/sdcard/Download; f="$d/'+name+'"; '
+                       'if [ ! -d "$d" ] || [ ! -r "$d" ] || [ ! -x "$d" ] || [ -L "$f" ]; '
+                       'then echo MPUNAVAILABLE; elif [ ! -e "$f" ]; then echo MPMISSING; '
+                       'elif [ -f "$f" ] && [ -r "$f" ]; then md5sum < "$f"; '
+                       'else echo MPUNAVAILABLE; fi')
+        if out=='MPMISSING':
+            print('AUTO | Sem cópia com o nome da fila. Preparando o MP4 do Drive.',flush=True)
+            return None
+        match=re.fullmatch(r'([a-fA-F0-9]{32})(?:\s+-)?',out)
+        check(match,'AUTO | Não foi possível conferir Downloads. Nenhum envio solicitado.')
+        check(match[1].lower()==digest,
+              'AUTO | Já existe um arquivo diferente com o nome calculado. Cópia preservada. Nenhum envio.')
+        print('AUTO | Cópia da fila conferida. Sem novo envio.',flush=True)
+        return self.gallery(name,digest,scan_first=True)
+
     def reuse(self,name,digest):
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',name),'Nome de teste inválido')
         self.path='/sdcard/Download/'+name
         out=self.shell('md5sum '+self.path+' 2>/dev/null || true')
-        check(out.startswith(digest+' '),'Cópia ausente ou diferente do MP4 do Drive. Nenhum reenvio.')
+        check(out.startswith(digest+' '),'Cópia fixa ausente ou diferente do MP4 do Drive. Nenhum reenvio. '
+              'Para acompanhar a fila em prévia via Downloads, use REUSAR_MP4=AUTO.')
         print('Cópia anterior conferida. Sem novo envio.')
         return self.gallery(name,digest,scan_first=True)
 
@@ -335,8 +368,10 @@ class Phone:
         # A capa de Recentes já está no aparelho e não requer transferência.
         no_cover_upload=(os.getenv('CAPA','NAO')=='NAO' or
                    (os.getenv('CAPA')=='PRIMEIRA' and os.getenv('MODO') in PLAYER_MODES))
-        if scan_first and os.getenv('DOCUMENTOS_DIRETO')=='SIM':
-            check(kind=='video' and os.getenv('MODO') in PLAYER_MODES and os.getenv('REUSAR_MP4','').strip()==name
+        automatic=auto_preview()
+        if (scan_first or automatic) and os.getenv('DOCUMENTOS_DIRETO')=='SIM':
+            expected=auto_mp4(digest) if automatic else os.getenv('REUSAR_MP4','').strip()
+            check(kind=='video' and os.getenv('MODO') in PLAYER_MODES and expected==name
                   and no_cover_upload and os.getenv('LIMPAR','NAO')=='NAO',
                   'Documentos direto exige o MP4 verificado, sem capa do Drive e sem limpeza')
             print('Documentos | conferindo diretamente a cópia em Download.')

@@ -4,7 +4,8 @@ from ajustes import assets,slot
 import os, time, re, sqlite3, secrets, datetime, sys, fcntl
 from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
-from services import Drive,Phone,env,check,is_video_document,REEL_MODE,PLAYER_MODES,reel_authorization
+from services import (Drive,Phone,env,check,is_video_document,REEL_MODE,PLAYER_MODES,reel_authorization,
+                      auto_mp4,auto_preview,DOCUMENT_BASE)
 from instagram import Instagram,FIRST_RECENT,TYPEABLE_CAPTION
 
 def reserve(db,mode):
@@ -21,12 +22,18 @@ def reserve(db,mode):
 
 def run(db,drive,phone,mode,day):
     check(mode!='teste_visao','O teste de visão deve rodar isolado do PhoneGrid.')
+    configured=os.getenv('REUSAR_MP4','').strip()
+    automatic=configured=='AUTO'
+    if automatic:
+        check(mode=='previa' and auto_preview(),
+              'REUSAR_MP4=AUTO exige MODO=previa, AUTORIZAR=NAO, LIMPAR=NAO, VIA_DOWNLOADS=SIM, '
+              'VIA_PLAYER=SIM, DOCUMENTOS_DIRETO=SIM e CAPA=PRIMEIRA ou NAO.')
     if mode==REEL_MODE: reel_authorization()
     visao.validate(mode)
     if os.getenv('VIA_DOWNLOADS')=='SIM':
         check(mode in PLAYER_MODES and os.getenv('LIMPAR','NAO')=='NAO'
               and os.getenv('VIA_PLAYER')=='SIM' and os.getenv('DOCUMENTOS_DIRETO')=='SIM'
-              and re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',os.getenv('REUSAR_MP4','').strip())
+              and (automatic or re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',configured))
               and os.getenv('CAPA','NAO') in ('NAO',FIRST_RECENT),
               'VIA_DOWNLOADS exige previa ou publicar_reel com VIA_PLAYER=SIM, DOCUMENTOS_DIRETO=SIM, '
               'REUSAR_MP4 válido, CAPA=PRIMEIRA ou NAO e LIMPAR=NAO')
@@ -64,11 +71,16 @@ def run(db,drive,phone,mode,day):
     check(re.fullmatch('[a-z0-9._]{1,30}',user),'Confira o @')
     if mode in ('publicar',REEL_MODE):
         check(env('AUTORIZAR')=='PUBLICAR @'+user,'Confirme o perfil em AUTORIZAR')
-    reuse=os.getenv('REUSAR_MP4','').strip() if mode in ('galeria','previa',REEL_MODE) else ''
+    reuse=configured if mode in ('galeria','previa',REEL_MODE) else ''
     if os.getenv('DOCUMENTOS_DIRETO')=='SIM':
         check(mode in PLAYER_MODES and reuse and not cover and os.getenv('LIMPAR','NAO')=='NAO',
               'DOCUMENTOS_DIRETO exige previa ou publicar_reel com REUSAR_MP4, sem capa do Drive e sem limpeza')
-    if reuse:
+    if automatic:
+        name=auto_mp4(f.get('md5Checksum'))
+        size=str(f.get('size',''))
+        check(re.fullmatch('[0-9]{1,12}',size) and 0<int(size)<=100*1024**2,
+              'AUTO | Confira o tamanho do MP4 no Drive. Limite de 100 MiB.')
+    elif reuse:
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',reuse),'Confira REUSAR_MP4')
         name=reuse
     else:
@@ -81,9 +93,18 @@ def run(db,drive,phone,mode,day):
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
     if visao.enabled():
         print('Visão | auxílio à navegação | limite',os.getenv('VISAO_MAX','3'),flush=True)
-    print('V3.2.1 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
+    print('V3.2.2 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
     with phone.session():
-        if reuse:
+        if automatic:
+            uri=phone.auto_copy(f['md5Checksum'])
+            if uri is None:
+                # O Drive verifica o tamanho e o MD5 antes de pedir a URL ao aparelho.
+                video=drive.download(f)
+                phone.stage(video,name)
+                uri=phone.transfer(video,name,f['md5Checksum'])
+            check(uri==DOCUMENT_BASE+name,'AUTO | Documento diferente do MP4 da fila. Instagram não acionado.')
+            print('AUTO | MP4 verificado em Downloads.',name,flush=True)
+        elif reuse:
             uri=phone.reuse(name,f['md5Checksum'])
         else:
             phone.stage(video,name)
@@ -105,7 +126,7 @@ def run(db,drive,phone,mode,day):
         else:
             print('Galeria confirmada')
         if mode=='galeria': return
-        app=Instagram(phone,user)
+        app=Instagram(phone,user,auto_name=name) if automatic else Instagram(phone,user)
         app.prepare(uri,caption,cover_name)
         if mode=='previa':
             print('Prévia validada. Não foi tocado Compartilhar.'); return

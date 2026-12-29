@@ -1,6 +1,8 @@
-# Meme Piloto 3.2.1 • Railway + PhoneGrid • 19h de Brasília
+# Meme Piloto 3.2.2 • Railway + PhoneGrid • 19h de Brasília
 
-**Para retomar a V3.1 no PhoneGrid**, use [PREVIA-PHONEGRID.txt](PREVIA-PHONEGRID.txt). A leitura detalhada de Downloads e dos controles de legenda funciona com a IA desligada. O projeto não testa o IP de saída do dispositivo.
+**Prévia da V3.2.2** — Em `MODO=previa` com `REUSAR_MP4=AUTO`, o primeiro vídeo disponível no Drive determina o nome em Downloads. A prévia confere a soma completa antes de abrir o arquivo pelo título exato. Ela envia o MP4 somente se confirmar a ausência da cópia com esse nome, sem apagar cópias antigas. O nome fixo continua válido para conferir um arquivo específico. O modo AUTO não publica e não altera a fila.
+
+**Para retomar a V3.1 ou V3.2.1 no PhoneGrid**, use [PREVIA-PHONEGRID.txt](PREVIA-PHONEGRID.txt). A leitura detalhada de Downloads e dos controles de legenda funciona com a IA desligada. O projeto não testa o IP de saída do dispositivo.
 
 Esta versão experimental usa o Android do PhoneGrid e uma conta pessoal já conectada. A IA é opcional e vem desligada. Ela pode auxiliar a navegação na prévia e na publicação avulsa. A confirmação de Compartilhar fica no código local. O piloto funciona sem a API da Meta. O computador só participa da configuração inicial. O Instagram pode restringir automações não autorizadas. Verifique os termos antes do uso. O caminho pelo player ainda precisa ser validado no seu aparelho. O adaptador depende dos botões e das permissões do app e pode precisar de ajustes.
 
@@ -184,7 +186,7 @@ Comece com `IA_TELA=NAO`. Para testar a ajuda da OpenAI depois, mantenha `MODO=p
 
 ### Outros testes
 
-Para testar um novo arquivo, defina `VIA_DOWNLOADS=NAO` e `DOCUMENTOS_DIRETO=NAO`, remova `REUSAR_MP4` e use um novo `TESTE_ID`. A reutilização vale para `galeria`, `previa` e `publicar_reel`. Em `publicar`, o MP4 é enviado novamente. Galeria e prévia consomem minutos e podem deixar arquivos de teste no celular.
+Para testar um novo arquivo via Downloads, siga [PREVIA-PHONEGRID.txt](PREVIA-PHONEGRID.txt) com `REUSAR_MP4=AUTO`. Para um teste pelo MediaStore, defina `VIA_DOWNLOADS=NAO` e `DOCUMENTOS_DIRETO=NAO`, remova `REUSAR_MP4` e use um novo `TESTE_ID`. A reutilização vale para `galeria`, `previa` e `publicar_reel`. Em `publicar`, o MP4 é enviado novamente. Galeria e prévia consomem minutos e podem deixar arquivos de teste no celular.
 
 | MODO | O que conferir |
 |---|---|
