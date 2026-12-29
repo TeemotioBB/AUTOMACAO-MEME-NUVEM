@@ -1,6 +1,7 @@
 """Adaptador experimental para a interface Android em português ou inglês."""
 import base64, gzip, io, os, re, secrets, time, zlib
 import xml.etree.ElementTree as ET
+import visao
 from services import check, is_video_document, ScreenAdvisor, DOCUMENT_BASE
 
 APP='com.instagram.android'
@@ -400,21 +401,135 @@ def parse_screen(fmt,payload,allow_resolver=False,player=False,downloads=False):
         raise ScreenError('player ou menu do Gallery3D não identificado')
     if allow_resolver and packages and packages<=RESOLVERS:
         return all_nodes
+    if visao.enabled() and packages!={APP}: raise ScreenError('janela do Instagram não isolada')
     nodes=[n for n in all_nodes if n.get('package')==APP]
     if not nodes:
         if packages & RESOLVERS: raise ScreenError('janela do sistema em primeiro plano')
         raise ScreenError('Instagram não está visível na janela atual')
     return nodes
 
+def editor_pair(nodes):
+    return bool(find(nodes,['editar vídeo','editar video','edit video']) and next_buttons(nodes))
+
+
+def publish_screen(nodes):
+    return bool(find(nodes,['compartilhar','compartilhar reel','share','share reel','publicar','post',
+                            'salvar rascunho','save draft'],['share_button','publish_button','post_button']))
+
+
+def visual_guard(nodes):
+    visao.safe_nodes(nodes)
+    check(not any(player_id(n) in {'button1','button2','button3','alertTitle','message','dialog_root'}
+                  or n.get('class','').endswith('Dialog') for n in nodes),
+          'Visão | Janela de aviso. Nenhum toque permitido.')
+
+
+def visual_point(stage,reading,nodes,caption=None,confirm_advance=None):
+    """Use apenas um controle da captura XML renovada que coincide com a imagem."""
+    visual_guard(nodes)
+    check(reading.target==stage and reading.screen==visao.TARGETS[stage][0],
+          'Visão | Nenhum alvo seguro para '+stage+'.')
+    w,h=reading.size
+    x,y=reading.x*w/1000,reading.y*h/1000
+    boxes=visible_boxes(nodes)
+    check(all(r<=w and b<=h for _,(_,_,r,b) in boxes),'Visão | Dimensões da tela mudaram.')
+    if stage!='perfil':
+        check(not feed_visible(nodes),'Visão | O Instagram voltou ao feed.')
+    if stage not in ('legenda','capa'):
+        check(not publish_screen(nodes),'Visão | Controles de publicação visíveis. Toque cancelado.')
+    if stage=='avancar':
+        check(not find(nodes,EDIT_COVER) and not any(n.get('class')=='android.widget.EditText' for n in nodes),
+              'Visão | Campo ou capa já visível. Avançar bloqueado.')
+    if stage in ('legenda','capa'):
+        check(find(nodes,REEL_TITLES) or (publish_screen(nodes) and find(nodes,EDIT_COVER)),
+              'Visão | Novo reel não confirmado.')
+        if stage=='capa': checked_caption(nodes,caption)
+    if stage in ('rolo','concluir'):
+        check(find(nodes,EDIT_COVER|CAMERA_ROLL|{'cortar imagem do perfil','crop profile picture'}),
+              'Visão | Editor da capa não confirmado.')
+    if stage=='primeira':
+        check(find(nodes,RECENTS),'Visão | Recentes não confirmado.')
+    if stage=='perfil':
+        check(feed_visible(nodes) or find(nodes,['instagram','pesquisar','search'],['feed_tab','home_tab']),
+              'Visão | Navegação do Instagram não confirmada.')
+
+    # Nada enviado pelo modelo pode criar coordenadas fora de um controle atual.
+    # A análise de imagem também não supera uma ação perigosa no mesmo local.
+    def safe_location(px,py):
+        for n,(l,t,r,b) in boxes:
+            if not l<=px<r or not t<=py<b: continue
+            info=' '.join(label(n)+[player_id(n).casefold()])
+            check(not re.search(r'compartilhar|publicar|rascunho|enviar|excluir|descartar|seguir|permitir|comprar'
+                                r'|\b(share|post|publish|send|delete|discard|allow|follow|save draft)\b'
+                                r'|(?:share|post|publish|send|delete)_button',info),
+                  'Visão | Ação proibida no ponto indicado.')
+            if stage=='primeira':
+                check(not re.search(r'v[ií]deo|\bc[aâ]mera\b|camera_button|\.mp4|\d+:\d{2}',info),
+                      'Visão | Primeira posição incompatível com foto.')
+
+    safe_location(x,y)
+    standard={
+        'avancar':{'avançar','avancar','next','continuar','continue','próximo','proximo'},
+        'legenda':CAPTION_HINTS,'capa':EDIT_COVER|{'alterar capa','change cover','capa','cover'},
+        'rolo':CAMERA_ROLL|{'adicionar da galeria','escolher da galeria','choose from gallery'},
+        'primeira':{'foto','imagem','photo','image'},'concluir':{'concluir','concluído','confirmar','pronto','done','✓','✔'},
+        'perfil':{'perfil','profile','seu perfil','your profile','aba perfil','profile tab'}
+    }[stage]
+    matches=set()
+    for n,(l,t,r,b) in boxes:
+        if not l<=x<r or not t<=y<b: continue
+        info=' '.join(label(n)+[player_id(n).casefold()])
+        if n.get('enabled')!='true' or b-t>h*(.32 if stage=='primeira' else .18): continue
+        if stage=='avancar' and r-l>w*.52: continue
+        if stage=='primeira' and not (l<=w*.06 and .20*w<=r-l<=.53*w and .06*h<=t<=.22*h): continue
+        words={s.rstrip(' →➜➔>…').removesuffix(', botão').removesuffix(', button').strip() for s in label(n) if s}
+        named=bool(words and words<=standard)
+        if stage=='legenda': named=any(caption_hint(s) for s in words)
+        if stage=='primeira': named=bool(re.search(r'foto|photo|imagem|image',info))
+        if stage=='avancar' and not named:
+            if words or not (video_editor(nodes) or find(nodes,['editar vídeo','editar video','edit video'])
+                             or re.search(r'(clips|reel).*next|next_button',info)): continue
+        if not named and (words or n.get('clickable')!='true'): continue
+        if stage=='legenda' and n.get('class')=='android.widget.EditText' and n.get('text','').strip() and not named: continue
+        cx,cy=(l+r)//2,(t+b)//2
+        if abs(cx-x)>w*.15 or abs(cy-y)>h*.065: continue
+        matches.add((cx,cy))
+    if not matches and stage=='avancar' and confirm_advance:
+        # Uma superfície pode conter os botões desenhados pelo app sem nós acessíveis.
+        # Nunca use a imagem para sobrepor um controle desativado ou contraditório.
+        check(any(r-l>=w*.90 and b-t>=h*.72 and l<=x<r and t<=y<b for _,(l,t,r,b) in boxes)
+              and not next_buttons(nodes) and not find(nodes,REEL_TITLES),
+              'Visão | Nenhum controle compatível na leitura atual. Sem toque.')
+        def no_conflict(px,py):
+            for n,(l,t,r,b) in boxes:
+                if l<=px<r and t<=py<b:
+                    check(n.get('enabled')=='true' and not any(label(n)),
+                          'Visão | Controle incompatível sobre o botão. Sem toque.')
+        no_conflict(x,y)
+        point=confirm_advance(reading)
+        safe_location(*point)
+        no_conflict(*point)
+        return point
+    check(matches,'Visão | Nenhum controle compatível na leitura atual. Sem toque.')
+    # Texto e contêiner podem indicar o mesmo controle.
+    check(max(a for a,_ in matches)-min(a for a,_ in matches)<=w*.05 and
+          max(b for _,b in matches)-min(b for _,b in matches)<=h*.035,
+          'Visão | Mais de um controle possível no ponto indicado.')
+    chosen=min(matches,key=lambda p:(p[0]-x)**2+(p[1]-y)**2)
+    safe_location(*chosen)
+    return chosen
+
+
 class Instagram:
     def __init__(self,phone,user):
         self.shell=phone.shell
         self.user=user
         self.advisor=ScreenAdvisor()
-    def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False):
+        self.vision=visao.Vision(phone)
+    def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
         try:
-            cmd=capture_command(path,chunked,detailed=downloads or player or reveal is not None)
+            cmd=capture_command(path,chunked,detailed=downloads or player or reveal is not None or detail)
             if player and reveal is not None: cmd=reveal_player(*reveal)+cmd
             fmt,size,data=unpack_block(self.shell(cmd),0)
             if not 0<size<=MAX_XML: raise ScreenError('tamanho de captura inválido')
@@ -450,10 +565,11 @@ class Instagram:
                 # Na prévia pelo player, use blocos já na primeira leitura das telas grandes.
                 # Preserve a leitura completa feita logo após o toque, mesmo se
                 # a barra desaparecer enquanto o PhoneGrid devolve os blocos.
-                blocks=downloads or (player and allow_resolver) or point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
+                blocks=(visao.enabled() and not player) or downloads or (player and allow_resolver) or point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
                                        step in ('perfil','editor do Reel','Novo reel','conferência da legenda'))
                 return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player,
-                                     reveal=point,downloads=downloads)
+                                     reveal=point,downloads=downloads,detail=visao.enabled() and attempt==1
+                                     and step not in ('abertura do Instagram','perfil'))
             except PlayerBlocked as exc:
                 raise RuntimeError(str(exc)) from None
             except ScreenError as exc:
@@ -467,21 +583,29 @@ class Instagram:
     def profile(self):
         self.shell('monkey -p '+APP+' -c android.intent.category.LAUNCHER 1')
         nodes=self.screen('abertura do Instagram')
-        self.tap(unique(find(nodes,['perfil','profile','seu perfil','your profile'],['profile_tab']),'aba de perfil'))
+        tabs=find(nodes,['perfil','profile','seu perfil','your profile'],['profile_tab'])
+        if not tabs and visao.enabled(): self._visual_tap('perfil',nodes)
+        else: self.tap(unique(tabs,'aba de perfil'))
         nodes=self.screen('perfil')
         check(find(nodes,['editar perfil','edit profile']),'Perfil próprio não confirmado')
         title=unique(find(nodes,[],['action_bar_title','action_bar_title_text','profile_header_username','action_bar_title_username']),'usuário')
         check(self.user in label(title) or '@'+self.user in label(title),'Conta divergente')
         return nodes
-    def cover(self,nodes,name):
-        def choose(screen,words,step):
-            self.tap(unique(find(screen,words),step))
+    def cover(self,nodes,name,caption=None):
+        def choose(screen,words,step,stage):
+            choices=find(screen,words)
+            if not choices and visao.enabled(): self._visual_tap(stage,screen,caption)
+            else: self.tap(unique(choices,step))
             return self.screen(step)
-        nodes=choose(nodes,EDIT_COVER,'editar capa')
-        nodes=choose(nodes,CAMERA_ROLL,'rolo da câmera')
+        nodes=choose(nodes,EDIT_COVER,'editar capa','capa')
+        nodes=choose(nodes,CAMERA_ROLL,'rolo da câmera','rolo')
         if name==FIRST_RECENT:
             check(os.getenv('MODO')=='previa','Primeira foto permitida só em prévia')
-            self.tap(first_recent_photo(nodes))
+            try: first=first_recent_photo(nodes)
+            except RuntimeError as exc:
+                if not visao.enabled() or not str(exc).startswith('Primeira miniatura de Recentes não identificada'): raise
+                self._visual_tap('primeira',nodes)
+            else: self.tap(first)
             print('Capa | primeira miniatura de Recentes selecionada.',flush=True)
         else:
             targets=[n for n in nodes if any(name in t for t in label(n))]
@@ -490,10 +614,50 @@ class Instagram:
         for _ in range(2):
             if find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER): return nodes
             check(not find(nodes,RECENTS),'Recentes continua aberto. Seleção da capa não confirmada.')
-            self.tap(cover_done(nodes))
+            try: done=cover_done(nodes)
+            except RuntimeError as exc:
+                if not visao.enabled() or 'confirmação de capa (alvos encontrados 0)' not in str(exc): raise
+                self._visual_tap('concluir',nodes)
+            else: self.tap(done)
             nodes=self.screen('retorno da capa')
         check(find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER),'Não retornou a Novo reel após a capa')
         return nodes
+
+    def _visual_tap(self,stage,nodes,caption=None,reading=None):
+        visual_guard(nodes)
+        if reading is None: reading=self.vision.read(stage,nodes)
+        check(reading.target==stage,'Visão | Sem alvo seguro para '+stage+'. Nenhum toque.')
+        fresh=self.screen('confirmação visual de '+stage)
+        point=visual_point(stage,reading,fresh,caption,self.vision.confirm_advance)
+        self.vision.tap(reading,stage,point)
+
+    def _visual_editor(self,nodes,caption):
+        # Só depois da escolha de Reels pelo player. Nunca repetir Avançar.
+        for attempt in range(2):
+            visual_guard(nodes)
+            if feed_visible(nodes): return nodes,True
+            if caption_fields(nodes,caption) or (find(nodes,REEL_TITLES) and
+                    (find(nodes,EDIT_COVER) or publish_screen(nodes))):
+                return nodes,False
+            advance=next_buttons(nodes)
+            strong=bool(video_editor(nodes) or editor_pair(nodes))
+            print('Editor | ferramentas',int(video_editor(nodes)),'| Editar vídeo e Avançar',
+                  int(editor_pair(nodes)),'| Avançar',len(advance),flush=True)
+            if strong and len(advance)==1 and not publish_screen(nodes) and not find(nodes,EDIT_COVER):
+                self.tap(advance[0])
+                print('Instagram | editor confirmado localmente. Avançar tocado.',flush=True)
+                return self.screen('Novo reel'),False
+            check(attempt==0,'Visão | Editor ainda não confirmado após esperar. Nenhum toque.')
+            reading=self.vision.read('avancar',nodes)
+            if reading.screen=='feed': return nodes,True
+            if reading.screen=='carregando':
+                print('Visão | aguardando o carregamento sem repetir o compartilhamento.',flush=True)
+                nodes=self.screen('editor do Reel')
+                continue
+            if reading.screen=='novo_reel':
+                return self.screen('Novo reel'),False
+            self._visual_tap('avancar',nodes,reading=reading)
+            return self.screen('Novo reel'),False
 
     def _suggest(self,nodes,goal):
         if os.getenv('IA_TELA')!='SIM': return []
@@ -662,20 +826,23 @@ class Instagram:
         if not identified:
             print('Player | atalho Reels confirmado pelas duas listas.',flush=True)
 
-    def _via_player(self,uri):
+    def _via_player(self,uri,caption):
         check(os.getenv('MODO')=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
               'Player permitido só em prévia sem limpeza')
         for attempt in (1,2):
             print(f'Player | abrindo o MP4 conferido. Tentativa {attempt}/2.',flush=True)
             self._player_target(uri)
             nodes=self.screen('editor do Reel')
-            if not feed_visible(nodes): return nodes,True
+            if visao.enabled():
+                nodes,feed=self._visual_editor(nodes,caption)
+            else: feed=feed_visible(nodes)
+            if not feed: return nodes,True
             check(attempt==1,'O player abriu o feed duas vezes. Prévia encerrada.')
             print('Player | feed reconhecido. Reabrindo o MP4 pelo player.',flush=True)
 
     def _open_video(self,uri,caption):
         if os.getenv('VIA_PLAYER')=='SIM':
-            return self._via_player(uri)
+            return self._via_player(uri,caption)
         preview=os.getenv('MODO')=='previa'
         component=None
         if preview:
@@ -733,6 +900,7 @@ class Instagram:
         raise RuntimeError('Editor do Reel não confirmado.')
 
     def prepare(self,uri,caption,cover_name=None):
+        visao.validate('previa')
         if cover_name==FIRST_RECENT:
             check(os.getenv('MODO')=='previa' and os.getenv('CAPA')==FIRST_RECENT
                   and os.getenv('LIMPAR','NAO')=='NAO','Primeira foto permitida só em prévia sem limpeza')
@@ -745,12 +913,19 @@ class Instagram:
         self.profile()
         print("Instagram | perfil conferido. Abrindo o vídeo.",flush=True)
         nodes,reel=self._open_video(uri,caption)
+        if visao.enabled() and not caption_fields(nodes,caption):
+            check(find(nodes,REEL_TITLES) or (publish_screen(nodes) and find(nodes,EDIT_COVER)),
+                  'Visão | Novo reel não confirmado. Avançar não será repetido.')
+            self._visual_tap('legenda',nodes)
+            nodes=self.screen('entrada da legenda')
+            check(caption_fields(nodes,caption),'Visão | Campo de legenda não confirmado após o toque.')
         for step in range(2):
             check(not feed_visible(nodes),'O editor saiu para o feed. Operação interrompida.')
             title=bool(find(nodes,REEL_TITLES))
             reel=reel or title
             fields=caption_fields(nodes,caption)
             if fields: break
+            check(not visao.enabled(),'Visão | Legenda não identificada. Nenhum novo avanço.')
             check(step==0 and (title or video_editor(nodes)),
                   'Tela sem sinais do editor de Reels. Nenhum toque efetuado.')
             print('Instagram | editor de vídeo reconhecido. Tocando em Avançar.',flush=True)
@@ -783,7 +958,7 @@ class Instagram:
         if cover_name:
             checked_caption(nodes,caption)
             print('Instagram | legenda conferida. Abrindo Editar capa.',flush=True)
-            nodes=self.cover(nodes,cover_name)
+            nodes=self.cover(nodes,cover_name,caption)
         button=self.button(caption,nodes)
         print('Capa | retorno a Novo reel e legenda conferidos.' if cover_name else
               'Instagram | legenda conferida.',flush=True)

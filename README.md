@@ -1,6 +1,8 @@
-# Meme Piloto 2.13 • Railway + PhoneGrid • 19h de Brasília
+# Meme Piloto 3.0 • Railway + PhoneGrid • 19h de Brasília
 
 Esta versão experimental usa o Android do PhoneGrid e uma conta pessoal já conectada. A IA é opcional, vem desligada e só pode ser usada na prévia. O piloto funciona sem a API da Meta. O computador só participa da configuração inicial. O Instagram pode restringir automações não autorizadas. Verifique os termos antes do uso. O caminho pelo player ainda precisa ser validado no seu aparelho. O adaptador depende dos botões e das permissões do app e pode precisar de ajustes.
+
+**Já usa a V2.13 e quer testar a visão?** Siga [03-VISAO.txt](03-VISAO.txt). O primeiro teste usa uma imagem fictícia e uma chamada à OpenAI. O seguinte reutiliza o vídeo em Downloads. Preserve a fila existente e o volume `/data`.
 
 ## 1. Teste somente a conexão
 
@@ -39,13 +41,13 @@ Para reduzir exposição, use uma conta Google dedicada somente aos memes. O uti
 
 ## 4. Teste em ordem
 
-Deixe o aparelho desligado antes do teste. Em `galeria` e `previa`, configure também um `TESTE_ID` inédito a cada tentativa, mesmo após uma falha. Use de 1 a 50 letras sem acentos, números, hífens ou sublinhados. O volume guarda o identificador antes do envio. Preserve o volume e o banco da fila.
+Deixe o aparelho desligado antes do teste. Em `galeria`, `teste_visao` e `previa`, configure também um `TESTE_ID` inédito a cada tentativa, mesmo após uma falha. Use de 1 a 50 letras sem acentos, números, hífens ou sublinhados. O volume guarda o identificador antes do envio. Preserve o volume e o banco da fila.
 
 Para testar a cópia que já está em Download, atualize o serviço em `MODO=pausa` e preserve as demais variáveis. Em `REUSAR_MP4`, use o nome exato do arquivo Android mostrado no log. O exemplo abaixo usa a cópia já conferida na V2.3.
 
 ```dotenv
 MODO=galeria
-TESTE_ID=galeria-v213-01
+TESTE_ID=galeria-v30-01
 REUSAR_MP4=meme_b180403edc7ac960.mp4
 CAPA=NAO
 AUTORIZAR=NAO
@@ -54,7 +56,7 @@ LIMPAR=NAO
 
 Execute uma vez. O primeiro MP4 disponível no Drive deve continuar sendo o mesmo. Se a cópia estiver ausente ou diferente, o teste para sem reenviar o vídeo. Em `galeria`, o piloto não abre o Instagram. Ao terminar, volte a `MODO=pausa`. Se faltar `Desligamento confirmado`, confira o painel do PhoneGrid imediatamente.
 
-### Como interpretar o teste da V2.13
+### Como interpretar o teste da galeria
 
 Na reutilização, o piloto solicita a indexação individual antes de consultar a coleção. Se o Android retornar `DeadObjectException`, a conexão com o serviço foi interrompida. O piloto espera três segundos e tenta recuperar o acesso uma vez. Se a leitura de um endereço conhecido foi interrompida, ele tenta ler o mesmo endereço de novo. Cada endereço aceito precisa devolver conteúdo com o mesmo MD5 do arquivo no Drive.
 
@@ -70,16 +72,17 @@ Se as quedas persistirem, informe ao suporte que o comando `content query` execu
 
 ### Prévia depois de confirmar o MP4 por Documentos
 
-Para atualizar da V2.12, preserve o volume e as credenciais. Use `MODO=pausa` e substitua `instagram.py` e `main.py` juntos. A atualização também inclui os testes do menu e os guias. Se já conferiu o MP4 por Documentos, não precisa repetir o teste da galeria. Depois do deploy, deixe o telefone desligado e aplique as variáveis a seguir. Use o nome exato do MP4 que já foi conferido no aparelho e um identificador de teste inédito.
+Para atualizar da V2.13, use `MODO=pausa` e atualize juntos `Dockerfile`, `visao.py`, `instagram.py` e `main.py`. Preserve o volume e as credenciais. A configuração abaixo permite a prévia **sem IA**. Para ativar a visão, siga [o guia da V3.0](03-VISAO.txt). Se já conferiu o MP4 por Documentos, não precisa repetir o teste da galeria. Depois do deploy, deixe o telefone desligado e aplique as variáveis a seguir. Use o nome exato do MP4 que já foi conferido no aparelho e um identificador de teste inédito.
 
 ```dotenv
 MODO=previa
-TESTE_ID=previa-v213-01
+TESTE_ID=previa-local-v30-01
 REUSAR_MP4=meme_b180403edc7ac960.mp4
 DOCUMENTOS_DIRETO=SIM
 VIA_PLAYER=SIM
 VIA_DOWNLOADS=SIM
 IA_TELA=NAO
+IA_VISAO=NAO
 CAPA=PRIMEIRA
 LEGENDAS=DESCRICAO
 LIMPAR=NAO
@@ -94,7 +97,7 @@ Execute uma vez. O piloto confere o MP4 local e o conteúdo lido por Documentos 
 
 O log “MP4 confirmado por conteúdo” confirma que o comando de leitura do Android recebeu os bytes esperados. O player ainda precisa abrir e decodificar o arquivo. Se ele mostrou um erro de reprodução, o log sozinho não distingue uma falha ao acessar o endereço de uma incompatibilidade de vídeo ou áudio.
 
-Use a opção `VIA_DOWNLOADS=SIM` para repetir o caminho manual pelo app Arquivos. O padrão continua `NAO`. Ative a opção somente com a configuração de prévia acima. Ela não usa IA. Não é necessário reenviar o vídeo, mudar permissões nem redefinir a fila.
+Use a opção `VIA_DOWNLOADS=SIM` para repetir o caminho manual pelo app Arquivos. O padrão continua `NAO`. Ative a opção somente com a configuração de prévia acima. A leitura de Downloads é feita localmente. Não é necessário reenviar o vídeo, mudar permissões nem redefinir a fila.
 
 Com `VIA_DOWNLOADS=SIM`, o piloto procura o nome completo do MP4 no app Arquivos do Android (DocumentsUI). O nome pode estar abreviado visualmente, desde que o Android forneça o texto completo na leitura da tela. Se houver um único título correspondente na pasta Downloads, o piloto toca nele. Se o nome estiver incompleto, houver mais de uma correspondência ou surgir outro aplicativo, o teste para. Com `VIA_DOWNLOADS=NAO` e `VIA_PLAYER=SIM`, o piloto usa a abertura direta da V2.10.
 
@@ -147,7 +150,24 @@ O log `Player | elementos` resume a estrutura da janela. As linhas `Menu | etapa
 
 Confirme o desligamento e retorne a `MODO=pausa`. Cada nova prévia precisa de outro `TESTE_ID`.
 
-### IA opcional na prévia
+### Visão opcional na V3.0
+
+Ative a visão com o [guia de atualização](03-VISAO.txt). O modelo recebe uma imagem quando o reconhecimento local de uma etapa do Instagram não basta. Os menus do Gallery3D, o perfil correto, o MP4 esperado e a legenda continuam sujeitos às conferências do programa. Os modos de visão e de leitura de rótulos são mutuamente exclusivos.
+
+- Em `MODO=teste_visao`, o piloto gera uma interface fictícia, faz uma consulta e verifica se o modelo localizou Avançar. A reserva por `TESTE_ID` impede nova chamada pelo mesmo teste no volume, inclusive após falha.
+- Em `MODO=previa`, `IA_VISAO=SIM` exige `VIA_PLAYER=SIM`, `IA_TELA=NAO`, `LIMPAR=NAO` e `AUTORIZAR=NAO`. O piloto pode consultar o modelo para localizar a aba de perfil, reconhecer o editor ou o feed e orientar o preenchimento e a seleção de capa. A legenda vem da configuração do Drive. A IA não a escreve.
+- O piloto reconhece o par “Editar vídeo” e “Avançar” mesmo com algumas ferramentas ausentes. Se faltarem sinais da tela, a consulta ocorre antes da interrupção que havia na V2.13. Se identificar o feed, o programa pode reabrir o mesmo vídeo uma vez. Se o modelo indicar carregamento, o piloto tenta outra leitura local.
+- A resposta tem formato fixo e só pode sugerir o controle pedido naquela etapa. O piloto exige alta confiança declarada, relê a interface e confere a posição do controle e o foco do Instagram. Para o editor que mostra apenas uma superfície, o piloto pode confirmar Avançar comparando a posição, a cor e a estabilidade dos dois botões do rodapé em duas imagens. A segunda imagem fica fora da consulta à OpenAI. A comparação depende do tema e do formato do editor e pode falhar.
+- Se a interface mudar, a captura estiver bloqueada, o perfil divergir, houver aviso ou faltar uma confirmação, o piloto pode interromper a prévia. A IA pode errar. Uma prévia aprovada confirma o retorno à tela de legenda. Confira o recorte e a foto escolhida por posição.
+- O [PhoneGrid](https://www.phonegrid.com/en/docs/api-reference/open-api/open-api) deve permitir `screencap`, `sha256sum`, transferência por `/cloudphone/download` e consulta de `/cloudphone/download/result`. A imagem original passa pelo PhoneGrid. O link temporário não é enviado ao modelo. O piloto tenta remover o PNG oculto no Android, valida tamanho e integridade e reduz a imagem em memória para até 576 × 1152. Uma interrupção brusca pode deixar um arquivo oculto `.piloto_*.png` em Download.
+- A OpenAI pode receber uma captura com fotos da galeria, vídeo, nome da conta e texto. A faixa superior mascarada não oculta todos os dados pessoais. Restrinja o conteúdo visível e confira as políticas dos provedores antes de ativar. O pedido inclui `store=false`. Consulte os [controles de dados](https://developers.openai.com/api/docs/guides/your-data).
+- Cada prévia pode fazer de zero até `VISAO_MAX` chamadas (1, 2 ou 3, padrão 3). Uma falha de rede não dispara nova consulta automática. A saída é limitada a 96 tokens por consulta. O log informa o uso quando fornecido pela API. Pelas [tarifas padrão do GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna), se uma consulta usar 2.000 tokens faturáveis de entrada, incluindo a imagem, e 96 de saída, ela custará cerca de US$ 0,000248. Noventa consultas iguais custariam US$ 0,02232. É um exemplo, sem garantia de gasto. A assinatura do ChatGPT, o tempo no PhoneGrid e o Railway têm cobranças separadas.
+
+O Dockerfile instala Pillow. Para rodar os testes simulados localmente com Python 3.12 no Linux, execute `python -m pip install Pillow==13.0.0` e `python -m unittest -q` na pasta do projeto sem variáveis reais do serviço.
+
+### Alternativa de IA que lê apenas os rótulos
+
+Use `IA_VISAO=NAO` nesta alternativa.
 
 Comece com `IA_TELA=NAO`. Para testar a ajuda da OpenAI depois, mantenha `MODO=previa`, `LIMPAR=NAO` e `AUTORIZAR=NAO`, defina `IA_TELA=SIM`, use um novo `TESTE_ID` e cadastre `OPENAI_API_KEY` como segredo privado no Railway. A assinatura do ChatGPT e a API têm cobranças separadas. Não envie a chave pelo chat nem a inclua em arquivos ou prints.
 
@@ -162,6 +182,7 @@ Para testar um novo arquivo, defina `VIA_DOWNLOADS=NAO` e `DOCUMENTOS_DIRETO=NAO
 
 | MODO | O que conferir |
 |---|---|
+| teste_visao | Uma consulta da OpenAI com uma imagem fictícia e sem conectar ao Drive ou ao PhoneGrid. |
 | telefone | A consulta reconhece o aparelho desligado. Não precisa do Google. |
 | diagnostico | Confere o primeiro MP4 e as opções de legenda e capa sem ligar o celular. |
 | galeria | Liga, envia o material e procura o arquivo na galeria. |
@@ -183,7 +204,7 @@ Dentro de Pendentes, coloque os MP4 diretamente. O sistema escolhe por data de c
 
 ## 6. Ative apenas depois da prévia
 
-A prévia com player e Documentos não valida o fluxo de publicação. Antes de considerar a publicação, teste a prévia pelo MediaStore com `VIA_DOWNLOADS=NAO`, `VIA_PLAYER=NAO`, `IA_TELA=NAO`, `DOCUMENTOS_DIRETO=NAO`, sem `REUSAR_MP4` e com `CAPA=NAO` ou `CAPA=SIM`. Confira o log “Galeria confirmada”.
+A prévia com player e Documentos não valida o fluxo de publicação. Antes de considerar a publicação, teste a prévia pelo MediaStore com `VIA_DOWNLOADS=NAO`, `VIA_PLAYER=NAO`, `IA_TELA=NAO`, `IA_VISAO=NAO`, `DOCUMENTOS_DIRETO=NAO`, sem `REUSAR_MP4` e com `CAPA=NAO` ou `CAPA=SIM`. Confira o log “Galeria confirmada”.
 
 Para uma publicação real, ajuste MODO=publicar e AUTORIZAR="PUBLICAR @seuusuario" com o perfil exato em minúsculas. Deixe LIMPAR=NAO no primeiro teste. A execução dentro da janela já pode publicar, inclusive se iniciada manualmente.
 

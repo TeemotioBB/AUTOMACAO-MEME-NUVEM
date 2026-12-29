@@ -1,4 +1,5 @@
 import hashlib
+import visao
 from ajustes import assets,slot
 import os, time, re, sqlite3, secrets, datetime, sys, fcntl
 from zoneinfo import ZoneInfo
@@ -7,7 +8,7 @@ from services import Drive,Phone,env,check,is_video_document
 from instagram import Instagram,FIRST_RECENT,TYPEABLE_CAPTION
 
 def reserve(db,mode):
-    if mode not in ('galeria','previa'): return True
+    if mode not in ('galeria','previa','teste_visao'): return True
     key=env('TESTE_ID')
     check(re.fullmatch('[a-zA-Z0-9_-]{1,50}',key),'Confira TESTE_ID')
     db.execute('CREATE TABLE IF NOT EXISTS testes(id TEXT PRIMARY KEY,modo TEXT,criado TEXT DEFAULT CURRENT_TIMESTAMP)')
@@ -18,6 +19,8 @@ def reserve(db,mode):
     return True
 
 def run(db,drive,phone,mode,day):
+    check(mode!='teste_visao','O teste de visão deve rodar isolado do PhoneGrid.')
+    visao.validate(mode)
     if os.getenv('VIA_DOWNLOADS')=='SIM':
         check(mode=='previa' and os.getenv('LIMPAR','NAO')=='NAO'
               and os.getenv('VIA_PLAYER')=='SIM' and os.getenv('DOCUMENTOS_DIRETO')=='SIM'
@@ -70,7 +73,9 @@ def run(db,drive,phone,mode,day):
         print(status,flush=True)
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
-    print('V2.13 | Iniciando sessão do PhoneGrid.')
+    if visao.enabled():
+        print('Visão | habilitada apenas para prévia | limite',os.getenv('VISAO_MAX','3'),flush=True)
+    print('V3.0 | Iniciando sessão do PhoneGrid.')
     with phone.session():
         if reuse:
             uri=phone.reuse(name,f['md5Checksum'])
@@ -118,13 +123,16 @@ def main():
     if mode=='revisar':
         import fila
         return
-    check(mode in ('diagnostico','galeria','previa','publicar'),'MODO inválido')
+    check(mode in ('diagnostico','galeria','previa','publicar','teste_visao'),'MODO inválido')
     now=datetime.datetime.now(ZoneInfo('America/Sao_Paulo'))
     day=slot(now)
     check(os.getenv('CAPA','NAO') in ('SIM','NAO',FIRST_RECENT),'Confira CAPA')
-    for flag in ('LIMPAR','DOCUMENTOS_DIRETO','VIA_PLAYER','VIA_DOWNLOADS','IA_TELA'):
+    for flag in ('LIMPAR','DOCUMENTOS_DIRETO','VIA_PLAYER','VIA_DOWNLOADS','IA_TELA','IA_VISAO'):
         check(os.getenv(flag,'NAO') in ('SIM','NAO'),'Confira '+flag)
-    if mode in ('galeria','previa','publicar'):
+    if mode=='teste_visao':
+        check(visao.enabled(),'Ative IA_VISAO=SIM para o teste da API.')
+    visao.validate(mode)
+    if mode in ('galeria','previa','publicar','teste_visao'):
         check(os.path.ismount('/data') and os.path.isdir('/data'),'Monte o volume persistente em /data antes do teste')
     if mode=='publicar':
         if not day: print('Fora do horário'); return
@@ -137,16 +145,23 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         db=sqlite3.connect(path+'/fila.db',isolation_level=None)
         try:
-            if reserve(db,mode): run(db,Drive(),Phone(),mode,day or now.date().isoformat())
+            if not reserve(db,mode): return
+            if mode=='teste_visao':
+                visao.calibrate()
+                return
+            run(db,Drive(),Phone(),mode,day or now.date().isoformat())
         finally: db.close()
 
 def stop():
     # Uma falha de teste já ficou registrada. Evita retentativa por código de saída.
-    sys.exit(0 if os.getenv('MODO') in ('galeria','previa') else 1)
+    sys.exit(0 if os.getenv('MODO') in ('galeria','previa','teste_visao') else 1)
 
 if __name__=='__main__':
     try: main()
     except HTTPError as e:
         print('Falha HTTP',e.code,'em',e.url.split('/')[2]); stop()
     except Exception as e:
+        if os.getenv('MODO')=='teste_visao':
+            print('Teste interrompido.',str(e) if type(e)==RuntimeError else type(e).__name__,'PhoneGrid não acionado.')
+            stop()
         print('Interrompido.',str(e) if type(e)==RuntimeError else type(e).__name__,'Confira a fila e o desligamento.'); stop()
