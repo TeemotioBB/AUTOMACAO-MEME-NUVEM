@@ -914,17 +914,38 @@ def top_confirmation(nodes,titles,step):
 def caption_done(nodes,caption,*,allow_inline=False):
     """Confirme o texto antes do visto, inclusive com o título Novo reel."""
     visual_guard(nodes)
-    check(not feed_visible(nodes) and not publish_screen(nodes) and not find(nodes,EDIT_COVER|CAMERA_ROLL|RECENTS)
+    check(not feed_visible(nodes) and not cover_find(nodes,CAMERA_ROLL|RECENTS|CROP_LABELS)
           and not next_buttons(nodes),'Legenda | Tela incompatível com a confirmação.')
     inline=bool(find(nodes,REEL_TITLES))
     check(not inline or allow_inline,'Legenda | Confirmação na tela de Novo reel não prevista.')
+    # Com o teclado aberto, o Android pode expor o formulário inteiro, inclusive
+    # a capa recortada no topo e o rodapé atrás do teclado. A edição só aceita
+    # esse contexto após a digitação no fluxo de Novo reel.
+    form=publish_screen(nodes) or bool(cover_find(nodes,EDIT_COVER|SHARE_LABELS|DRAFT_LABELS))
+    check(not form or (inline and allow_inline),'Legenda | Formulário fora da edição de Novo reel.')
     field=unique(caption_fields(nodes,caption),'legenda digitada')
+    if form and not caption_matches(field,caption):
+        seen=field.get('text') or field.get('content-desc','')
+        print('Legenda | texto divergente | caracteres esperados',len(caption),
+              '| lidos',len(seen),'| foco',int(field.get('focused')=='true'),flush=True)
     check(caption_matches(field,caption) and (editable(field) or caption_mark(field)
           or (inline and field.get('focused')=='true')) and not OTHER_INPUT.search(player_id(field)),
           'Legenda | Texto divergente ou campo inesperado. Não vou digitar de novo.')
     check(not any(n is not field and n.get('focused')=='true' and editable(n) for n in nodes),
           'Legenda | Outro campo com foco.')
-    return top_confirmation(nodes,REEL_TITLES if inline else CAPTION_TITLES,'Legenda')
+    if form:
+        share,draft=reel_footer(nodes,editing_caption=True)
+        check(bounds(field) and editable(field) and (caption_mark(field) or field.get('focused')=='true')
+              and not COVER_DANGEROUS.search(action_id(field)),
+              'Legenda | Texto fora do campo de edição de Novo reel.')
+    done=top_confirmation(nodes,REEL_TITLES if inline else CAPTION_TITLES,'Legenda')
+    if form:
+        check((cover_words(done)&DONE_LABELS or player_id(done) in DONE_IDS)
+              and center(done)[1]<bounds(field)[1]
+              and bounds(field)[3]<=min(bounds(share)[1],bounds(draft)[1]),
+              'Legenda | Visto, campo e rodapé sem separação segura.')
+        print('Legenda | texto completo conferido no campo de Novo reel com rodapé visível.',flush=True)
+    return done
 
 
 def editor_next(nodes):
@@ -969,11 +990,22 @@ SHARE_LABELS={'compartilhar','share','compartilhar reel','share reel'}
 DRAFT_LABELS={'salvar rascunho','save draft'}
 
 
-def reel_footer(nodes,*,cover_confirmed=False):
+def reel_header_action(nodes):
+    """O rodapé pode continuar visível enquanto o visto do texto ainda está ativo."""
+    title=unique(same_control(cover_find(nodes,REEL_TITLES)),'título de Novo reel')
+    cy=center(title)[1]
+    boxes=visible_boxes(nodes)
+    w=max(box[2] for _,box in boxes)
+    return any(l>=w*.72 and t<=cy<=b and (n.get('clickable')=='true' or
+               cover_words(n)&DONE_LABELS or player_id(n) in DONE_IDS)
+               for n,(l,t,r,b) in boxes)
+
+
+def reel_footer(nodes,*,cover_confirmed=False,editing_caption=False):
     """Reconheça o formulário. Os rótulos do rodapé não autorizam um toque."""
     visual_guard(nodes)
     # Após o visto do texto, a capa pode ficar acima da parte visível do formulário.
-    scrolled=cover_confirmed and sum(bool(cover_find(nodes,labels)) for labels in (
+    scrolled=(cover_confirmed or editing_caption) and sum(bool(cover_find(nodes,labels)) for labels in (
         {'marcar pessoas','tag people'}, {'adicionar localização','add location'},
         {'renomear áudio','rename audio'}, {'adicionar rótulo de IA','add AI label'},
         {'público','audience'}, {'hashtags','# hashtags'}))>=2
@@ -992,16 +1024,42 @@ def reel_footer(nodes,*,cover_confirmed=False):
     x,y=center(button)
     w,h=max(r for _,(_,_,r,_) in boxes),max(b for _,(_,_,_,b) in boxes)
     if cover_confirmed:
-        title=unique(same_control(cover_find(nodes,REEL_TITLES)),'título de Novo reel')
-        cy=center(title)[1]
-        check(not any(l>=w*.72 and t<=cy<=b and (n.get('clickable')=='true' or
-                      cover_words(n)&DONE_LABELS or player_id(n) in DONE_IDS)
-                      for n,(l,t,r,b) in boxes),
+        check(not reel_header_action(nodes),
               'Legenda | Ação ainda visível no alto à direita. Compartilhar bloqueado.')
     check(w>=160 and h>w and lx<w*.48 and x>w*.53 and y>=h*.65 and abs(y-ly)<=h*.035
           and bounds(draft)[2]<=bounds(button)[0],
           'Posições de Compartilhar e Salvar rascunho divergentes.')
     return button,draft
+
+
+def paired_footer(row,button,draft):
+    """Só reconheça a linha clicável se os dois botões tiverem ações próprias."""
+    if (row.get('clickable')!='true' or row.get('enabled')!='true' or cover_words(row)
+            or row.get('class') not in PLAYER_LAYOUTS|{'androidx.constraintlayout.widget.ConstraintLayout'}
+            or not contains_control(row,button) or not contains_control(row,draft)
+            or re.search(r'discard|delete|cancel|remove|close|send|back_button|(?:button|btn)$',action_id(row))):
+        return False
+    # O texto menor pode ter sido escolhido por same_control. Ele precisa estar
+    # dentro do botão clicável correspondente, e não apenas na mesma posição.
+    active=[n for n,_ in visible_boxes(row.iter('node')) if n is not row and n.get('clickable')=='true']
+    if len(active)!=2: return False
+    left,right=sorted(active,key=lambda n:bounds(n)[0])
+    for n in (row,left,right):
+        if (n.get('enabled')!='true' or editable(n) or any(n.get(a)=='true'
+                for a in ('checkable','long-clickable','scrollable'))):
+            return False
+    for control,leaf,labels in ((left,draft,DRAFT_LABELS),(right,button,SHARE_LABELS)):
+        if (not contains_control(row,control) or not contains_control(control,leaf) or leaf.get('clickable')=='true'
+                or not cover_words(control) or cover_words(control)-labels or cover_words(leaf)-labels
+                or same_control([control,leaf])!=[leaf]):
+            return False
+    if re.search(r'discard|delete|cancel|remove|close|send|share|publish|post_button',action_id(left)):
+        return False
+    _,t,r,b=bounds(left)
+    x,y,_,v=bounds(right)
+    # Dois botões separados, alinhados e contidos na mesma faixa do rodapé.
+    return r<=x and t<=center(button)[1]<b and y<=center(draft)[1]<v and (
+        bounds(row)[3]-bounds(row)[1]<=3*max(v-y,b-t))
 
 
 def share_obstacle(nodes,button,draft):
@@ -1013,7 +1071,7 @@ def share_obstacle(nodes,button,draft):
     for n,(l,t,r,b) in visible_boxes(nodes):
         if not (l<=x<r and t<=y<b): continue
         if n.get('enabled')!='true': return 'elemento desativado'
-        if passive_layout(n,button,draft):
+        if passive_layout(n,button,draft) or paired_footer(n,button,draft):
             grouped=grouped or contains_control(n,draft)
             continue
         words=cover_words(n)
@@ -1797,11 +1855,11 @@ class Instagram:
         self._focused_tap(center(done))
         print('Legenda | texto conferido e visto acionado uma vez.',flush=True)
         nodes=self.screen('retorno da legenda')
-        if not publish_screen(nodes):
+        if not publish_screen(nodes) or (find(nodes,REEL_TITLES) and reel_header_action(nodes)):
             visual_guard(nodes)
             check(find(nodes,REEL_TITLES|CAPTION_TITLES) and not feed_visible(nodes),
                   'Legenda | Não voltou a Novo reel. Nenhum novo toque.')
-            print('Legenda | aguardando o rodapé sem repetir o visto.',flush=True)
+            print('Legenda | aguardando o fim da edição sem repetir o visto.',flush=True)
             nodes=self.screen('retorno da legenda')
         return nodes
 
