@@ -1,4 +1,7 @@
-MEME PILOTO 3.0
+MEME PILOTO 3.1
+
+Se já usa a V3.0, siga 04-REEL.txt. MODO=previa para antes de Compartilhar.
+MODO=publicar_reel pode publicar de verdade na próxima execução.
 
 Se já usa a V2.13, comece pelo arquivo 03-VISAO.txt. Atualize com MODO=pausa
 e preserve o volume /data e os segredos. O teste com uma imagem fictícia

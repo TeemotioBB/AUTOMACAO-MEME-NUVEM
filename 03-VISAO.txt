@@ -1,14 +1,14 @@
-MEME PILOTO 3.0 — VISÃO NO RAILWAY
+MEME PILOTO 3.1 — VISÃO NO RAILWAY
 
 Para quem já chegou a “Reels identificado ao voltar ao player” na V2.13.
-A V3.0 prepara uma prévia. Ela para antes de Compartilhar.
+Este guia cobre a prévia. Para o modo de publicação avulsa, leia 04-REEL.txt.
 
 1. ATUALIZE COM O SERVIÇO PAUSADO
 
 Defina MODO=pausa no Railway e espere a execução anterior terminar. Preserve
 o volume /data, as credenciais e as demais variáveis. Extraia o ZIP de
 atualização na raiz do projeto privado e aplique as mudanças no mesmo serviço.
-Os quatro arquivos necessários são Dockerfile, visao.py, instagram.py e main.py.
+Atualize Dockerfile, services.py, visao.py, instagram.py e main.py.
 O Docker instala a biblioteca de imagens automaticamente. Espere o novo deploy.
 
 Crie uma chave de projeto em https://platform.openai.com/api-keys e salve-a
@@ -69,7 +69,7 @@ AUTORIZAR=NAO
 Execute uma vez. Não mexa na tela durante a prévia. O programa tenta usar
 o MP4 já verificado, abrir Reels, tocar em Avançar, preencher a legenda,
 editar a capa e selecionar a primeira foto. Se a tela estiver clara, ele
-pode chegar até o fim sem consultar a IA. Com a visão ligada, a publicação,
+pode chegar até o fim sem consultar a IA. No modo previa, a publicação,
 a limpeza do vídeo e o arquivamento no Drive ficam bloqueados.
 
 Procure “Prévia validada. Não foi tocado Compartilhar.” e “Desligamento
@@ -84,7 +84,7 @@ da visão. O teste da imagem fictícia é separado. Os limites contam chamadas,
 não dinheiro. A transferência e a segunda conferência local de um botão
 podem prolongar o tempo do aparelho. Railway e PhoneGrid têm custos próprios.
 
-Ao usar IA_VISAO=SIM em prévia, o PhoneGrid pode transferir capturas completas
+Ao usar IA_VISAO=SIM em prévia ou publicação avulsa, o PhoneGrid pode transferir capturas completas
 por link temporário. Quem obtiver o link poderá ver a imagem enquanto for
 válido. O programa tenta apagar a cópia no Android, reduz a imagem em memória
 e mascara a faixa superior antes da análise. A OpenAI pode receber o conteúdo
@@ -92,6 +92,6 @@ visível na tela, incluindo perfil, vídeo, legenda e miniaturas de Recentes.
 Use uma conta e uma galeria sem conteúdo privado. O programa pede store=false.
 A retenção dos provedores depende das políticas deles.
 
-Se parar, guarde as linhas “Editor |”, “Visão |”, a mensagem de interrupção
+Se parar, guarde as linhas “Tela de Avançar |”, “Visão |”, a mensagem de interrupção
 e a confirmação de desligamento. Oculte nomes, tokens, links e chaves.
 Não repita a execução sem estudar o motivo da parada.

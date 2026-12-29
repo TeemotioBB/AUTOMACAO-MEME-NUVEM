@@ -1,4 +1,4 @@
-"""Captura sob demanda e classificação visual do Instagram. Exclusiva da prévia."""
+"""Captura sob demanda e classificação visual do Instagram. Sem permissão para compartilhar."""
 import base64
 import hashlib
 import io
@@ -8,11 +8,12 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+from ssl import SSLError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler
 
-from services import api, check, env
+from services import api, check, env, REEL_MODE, PLAYER_MODES, reel_authorization
 
 MODEL='gpt-6-luna'
 ENDPOINT='https://api.openai.com/v1/responses'
@@ -61,9 +62,11 @@ def safe_nodes(nodes):
 
 def validate(mode):
     if not enabled(): return
-    check(mode in ('previa','teste_visao') and mode==os.getenv('MODO') and os.getenv('AUTORIZAR','NAO')=='NAO'
+    if mode==REEL_MODE: reel_authorization()
+    check(mode in ('previa','teste_visao',REEL_MODE) and mode==os.getenv('MODO')
+          and (mode==REEL_MODE or os.getenv('AUTORIZAR','NAO')=='NAO')
           and os.getenv('LIMPAR','NAO')=='NAO' and (mode=='teste_visao' or os.getenv('VIA_PLAYER')=='SIM'),
-          'IA_VISAO exige previa com VIA_PLAYER=SIM ou teste_visao, AUTORIZAR=NAO e LIMPAR=NAO')
+          'Confira o modo, VIA_PLAYER, AUTORIZAR e LIMPAR para usar a visão.')
     check(os.getenv('IA_TELA','NAO')=='NAO','Use IA_TELA=NAO com IA_VISAO=SIM')
     check(os.getenv('VISAO_MAX','3') in ('1','2','3'),'VISAO_MAX deve ser 1, 2 ou 3')
     env('OPENAI_API_KEY')
@@ -71,7 +74,14 @@ def validate(mode):
         from PIL import Image
         check('JPEG' in Image.registered_extensions().values(),'JPEG indisponível no Pillow')
     except ImportError:
-        raise RuntimeError('Pillow ausente. Atualize o Dockerfile da V3.0.') from None
+        raise RuntimeError('Pillow ausente. Atualize o Dockerfile da V3.1.') from None
+
+
+def validate_navigation():
+    if not enabled(): return
+    mode=os.getenv('MODO')
+    check(mode in PLAYER_MODES,'Visão disponível somente na navegação do Reel.')
+    validate(mode)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -79,14 +89,33 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def image_step(step,task,*args,**kwargs):
+    """Informe etapa e tipo de erro sem expor a URL temporária, o XML ou a resposta bruta."""
+    try:
+        return task(*args,**kwargs)
+    except HTTPError as exc:
+        cause=f'HTTP {exc.code}'
+    except RuntimeError as exc:
+        if str(exc).startswith('Visão |'): raise
+        code=re.search(r'PhoneGrid [\w/]+ código (\d{1,8})\b',str(exc))
+        cause='PhoneGrid código '+code[1] if code else 'operação recusada'
+    except Exception as exc:
+        reason=exc.reason if isinstance(exc,URLError) else exc
+        if isinstance(reason,TimeoutError): cause='tempo esgotado'
+        elif isinstance(reason,SSLError): cause='falha TLS'
+        elif isinstance(exc,URLError): cause='erro de conexão'
+        else: cause=type(exc).__name__
+    raise RuntimeError(f'Visão | {step} | {cause}. Captura não enviada à OpenAI.') from None
+
+
 def download_png(url,size):
     # O link temporário fica apenas no processo. Nunca o envie ao modelo.
     parsed=urlsplit(url)
     check(parsed.scheme=='https' and parsed.hostname and parsed.hostname.endswith('.phonegrid.com')
           and parsed.username is None and parsed.port in (None,443) and not parsed.fragment,
-          'URL de captura do PhoneGrid não reconhecida')
+          'Visão | URL de captura do PhoneGrid não reconhecida.')
     with build_opener(NoRedirect()).open(url,timeout=12) as response:
-        check(response.status==200,'Falha no download da captura')
+        check(response.status==200,'Visão | Falha no download da captura.')
         return response.read(size+1)
 
 
@@ -99,23 +128,23 @@ def capture(phone):
          f'{FOCUS} || {{ echo MPFOCUS; exit 0; }}; '
          f'echo MPIMG $(wc -c < {path}) $(sha256sum {path} | cut -d" " -f1)')
     try:
-        reply=phone.shell(cmd)
+        reply=image_step('captura no Android',phone.shell,cmd)
         check(reply!='MPFOCUS','Visão | Instagram sem foco confirmado. Captura bloqueada.')
         match=re.fullmatch(r'MPIMG\s+(\d{1,9})\s+([0-9a-f]{64})',reply)
         check(match and 0<int(match[1])<=MAX_PNG,'Visão | Falha no screencap ou tamanho acima de 12 MiB.')
         size=int(match[1])
-        job=phone.call('download',filePath=path)
+        job=image_step('pedido de transferência',phone.call,'download',filePath=path)
         check(isinstance(job,dict) and str(job.get('id',phone.id))==str(phone.id)
               and re.fullmatch(r'[1-9]\d{0,23}',str(job.get('downId',''))),
               'Visão | PhoneGrid sem identificador da captura.')
         for attempt in range(6):
             if attempt: time.sleep(2)
-            result=phone.call('download/result',downId=int(job['downId']))
+            result=image_step('consulta da transferência',phone.call,'download/result',downId=int(job['downId']))
             status=str(result.get('status','')) if isinstance(result,dict) else ''
             if status=='10': continue
             check(status=='20' and isinstance(result.get('downUrl'),str),
                   'Visão | PhoneGrid não concluiu a transferência da captura.')
-            data=download_png(result['downUrl'],size)
+            data=image_step('download do PNG',download_png,result['downUrl'],size)
             check(len(data)==size and hashlib.sha256(data).hexdigest()==match[2],
                   'Visão | Captura incompleta ou divergente. Nenhuma imagem enviada à IA.')
             return data
@@ -123,7 +152,7 @@ def capture(phone):
     finally:
         try:
             removed=phone.shell(f'rm -f {path} && test ! -e {path} && echo MPCLEAN')
-        except (RuntimeError,OSError):
+        except Exception:
             removed=''
         check(removed=='MPCLEAN','Visão | Limpeza da captura oculta não confirmada. Confira Downloads.')
 
@@ -249,7 +278,7 @@ def calibrate():
     buf=io.BytesIO()
     screen.save(buf,'PNG')
     jpeg,size=prepare_image(buf.getvalue())
-    print('V3.0 | Teste de visão com imagem fictícia. Uma consulta à OpenAI.',flush=True)
+    print('V3.1 | Teste de visão com imagem fictícia. Uma consulta à OpenAI.',flush=True)
     reply=ask(jpeg,'avancar',size,time.monotonic(),synthetic=True)
     check(reply.screen=='editor' and reply.target=='avancar' and
           296<=reply.x*432/1000<=420 and 788<=reply.y*900/1000<=849,
@@ -266,27 +295,23 @@ class Vision:
         self.footer=None
 
     def _grab(self):
-        try:
-            return prepare_image(capture(self.phone))
-        except RuntimeError as exc:
-            if str(exc).startswith('Visão |'): raise
-            raise RuntimeError('Visão | Falha ao obter a captura no PhoneGrid.') from None
-        except Exception:
-            raise RuntimeError('Visão | Não foi possível validar a imagem do PhoneGrid.') from None
+        data=image_step('captura no PhoneGrid',capture,self.phone)
+        return image_step('leitura do PNG',prepare_image,data)
 
     def read(self,stage,nodes):
         self.pending=None
         self.footer=None
-        validate('previa')
+        validate_navigation()
         check(enabled() and stage in TARGETS,'Visão desativada ou etapa inválida.')
         safe_nodes(nodes)
         limit=int(os.getenv('VISAO_MAX','3'))
-        check(self.count<limit and stage not in self.used,'Visão | Limite da prévia ou da etapa atingido.')
-        self.count+=1
+        check(self.count<limit and stage not in self.used,'Visão | Limite da execução ou da etapa atingido.')
         self.used.add(stage)
-        print(f'Visão | {stage} | consulta {self.count}/{limit}',flush=True)
+        print(f'Visão | {stage} | preparando captura no PhoneGrid.',flush=True)
         when=time.monotonic()
         jpeg,size=self._grab()
+        self.count+=1
+        print(f'Visão | {stage} | consulta OpenAI {self.count}/{limit}',flush=True)
         self.pending=ask(jpeg,stage,size,when)
         if self.pending.target=='avancar':
             self.footer=editor_footer(jpeg,self.pending)
@@ -298,7 +323,7 @@ class Vision:
     def confirm_advance(self,reading):
         """Compare o rodapé com uma segunda captura local. Não peça outra decisão ao modelo."""
         from PIL import ImageChops
-        validate('previa')
+        validate_navigation()
         check(enabled() and reading is self.pending and reading.target=='avancar' and self.footer,
               'Visão | Avançar sem controle Android ou par de botões reconhecível. Sem toque.')
         check(time.monotonic()-reading.captured<65,'Visão | Captura vencida. Toque cancelado.')
@@ -314,7 +339,7 @@ class Vision:
 
     def tap(self,reading,stage,point):
         pending,self.pending=self.pending,None
-        validate('previa')
+        validate_navigation()
         check(enabled() and pending is not None and pending is reading and stage in self.used
               and reading.target==stage and reading.screen==TARGETS[stage][0],
               'Visão | Etapa sem confirmação.')

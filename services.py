@@ -12,6 +12,21 @@ def env(key):
 def check(ok, msg):
     if not ok: raise RuntimeError(msg)
 
+REEL_MODE='publicar_reel'
+PLAYER_MODES=('previa',REEL_MODE)
+
+def reel_authorization():
+    user=env('PERFIL').lower().lstrip('@')
+    check(os.getenv('MODO')==REEL_MODE and re.fullmatch('[a-z0-9._]{1,30}',user)
+          and env('AUTORIZAR')=='PUBLICAR @'+user,'Confirme o perfil em AUTORIZAR para publicar_reel')
+    check(all(os.getenv(k)=='SIM' for k in ('VIA_DOWNLOADS','VIA_PLAYER','DOCUMENTOS_DIRETO'))
+          and os.getenv('LIMPAR','NAO')=='NAO' and os.getenv('IA_TELA','NAO')=='NAO'
+          and os.getenv('CAPA')=='PRIMEIRA'
+          and re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',os.getenv('REUSAR_MP4','').strip()),
+          'publicar_reel exige o MP4 de Downloads conferido, VIA_PLAYER, VIA_DOWNLOADS e DOCUMENTOS_DIRETO '
+          'ativos, CAPA=PRIMEIRA, LIMPAR=NAO e IA_TELA=NAO.')
+    return user
+
 def api(url, body=None, token='', method=None, form=False, timeout=25):
     headers={}
     if token: headers['Authorization']='Bearer '+token
@@ -194,7 +209,7 @@ class Phone:
                 except Exception:
                     if i==2: raise RuntimeError('URGENTE confira o desligamento no PhoneGrid')
                     time.sleep(2)
-            if os.getenv("MODO") in ("galeria","previa","publicar"): self.confirm_off()
+            if os.getenv("MODO") in ("galeria","previa","publicar",REEL_MODE): self.confirm_off()
             print("Tempo entre pedido de início e verificação final (s)",round(time.monotonic()-started,1))
     def confirm_off(self):
         for _ in range(5):
@@ -319,11 +334,11 @@ class Phone:
         path='/storage/emulated/'+user+'/Download/'+name
         # A capa de Recentes já está no aparelho e não requer transferência.
         no_cover_upload=(os.getenv('CAPA','NAO')=='NAO' or
-                   (os.getenv('CAPA')=='PRIMEIRA' and os.getenv('MODO')=='previa'))
+                   (os.getenv('CAPA')=='PRIMEIRA' and os.getenv('MODO') in PLAYER_MODES))
         if scan_first and os.getenv('DOCUMENTOS_DIRETO')=='SIM':
-            check(kind=='video' and os.getenv('MODO')=='previa' and os.getenv('REUSAR_MP4','').strip()==name
+            check(kind=='video' and os.getenv('MODO') in PLAYER_MODES and os.getenv('REUSAR_MP4','').strip()==name
                   and no_cover_upload and os.getenv('LIMPAR','NAO')=='NAO',
-                  'Documentos direto restrito à prévia do MP4 reutilizado, sem capa do Drive e sem limpeza')
+                  'Documentos direto exige o MP4 verificado, sem capa do Drive e sem limpeza')
             print('Documentos | conferindo diretamente a cópia em Download.')
             uri=DOCUMENT_BASE+name
             try:

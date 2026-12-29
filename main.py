@@ -4,38 +4,40 @@ from ajustes import assets,slot
 import os, time, re, sqlite3, secrets, datetime, sys, fcntl
 from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
-from services import Drive,Phone,env,check,is_video_document
+from services import Drive,Phone,env,check,is_video_document,REEL_MODE,PLAYER_MODES,reel_authorization
 from instagram import Instagram,FIRST_RECENT,TYPEABLE_CAPTION
 
 def reserve(db,mode):
-    if mode not in ('galeria','previa','teste_visao'): return True
+    if mode not in ('galeria','previa','teste_visao',REEL_MODE): return True
     key=env('TESTE_ID')
     check(re.fullmatch('[a-zA-Z0-9_-]{1,50}',key),'Confira TESTE_ID')
     db.execute('CREATE TABLE IF NOT EXISTS testes(id TEXT PRIMARY KEY,modo TEXT,criado TEXT DEFAULT CURRENT_TIMESTAMP)')
     if not db.execute('INSERT OR IGNORE INTO testes(id,modo) VALUES (?,?)',(key,mode)).rowcount:
         print('Teste já utilizado. Nenhum novo acionamento.')
         return False
-    print('Teste reservado para uma única tentativa.')
+    print('Publicação reservada para uma única tentativa.' if mode==REEL_MODE else
+          'Teste reservado para uma única tentativa.')
     return True
 
 def run(db,drive,phone,mode,day):
     check(mode!='teste_visao','O teste de visão deve rodar isolado do PhoneGrid.')
+    if mode==REEL_MODE: reel_authorization()
     visao.validate(mode)
     if os.getenv('VIA_DOWNLOADS')=='SIM':
-        check(mode=='previa' and os.getenv('LIMPAR','NAO')=='NAO'
+        check(mode in PLAYER_MODES and os.getenv('LIMPAR','NAO')=='NAO'
               and os.getenv('VIA_PLAYER')=='SIM' and os.getenv('DOCUMENTOS_DIRETO')=='SIM'
               and re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',os.getenv('REUSAR_MP4','').strip())
               and os.getenv('CAPA','NAO') in ('NAO',FIRST_RECENT),
-              'VIA_DOWNLOADS exige previa com VIA_PLAYER=SIM, DOCUMENTOS_DIRETO=SIM, '
+              'VIA_DOWNLOADS exige previa ou publicar_reel com VIA_PLAYER=SIM, DOCUMENTOS_DIRETO=SIM, '
               'REUSAR_MP4 válido, CAPA=PRIMEIRA ou NAO e LIMPAR=NAO')
     if os.getenv('VIA_PLAYER')=='SIM' or os.getenv('IA_TELA')=='SIM':
-        check(mode=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
-              'VIA_PLAYER e IA_TELA exigem MODO=previa e LIMPAR=NAO')
+        check(mode in PLAYER_MODES and os.getenv('LIMPAR','NAO')=='NAO',
+              'VIA_PLAYER e IA_TELA exigem MODO=previa e LIMPAR=NAO fora de publicar_reel')
         if os.getenv('IA_TELA')=='SIM': env('OPENAI_API_KEY')
     first_recent=os.getenv('CAPA')==FIRST_RECENT
     if first_recent:
-        check(mode=='previa' and os.getenv('LIMPAR','NAO')=='NAO',
-              'CAPA=PRIMEIRA só funciona em MODO=previa com LIMPAR=NAO')
+        check(mode in PLAYER_MODES and os.getenv('LIMPAR','NAO')=='NAO',
+              'CAPA=PRIMEIRA exige previa ou publicar_reel com LIMPAR=NAO')
     db.execute('CREATE TABLE IF NOT EXISTS fila(dia TEXT PRIMARY KEY,arquivo TEXT UNIQUE,md5 TEXT UNIQUE,ref TEXT,estado TEXT)')
     if db.execute("SELECT 1 FROM fila WHERE dia=? OR estado IN ('preparando','incerto')",(day,)).fetchone():
         print('Pausa. Horário já usado ou publicação para revisar.'); return
@@ -44,7 +46,11 @@ def run(db,drive,phone,mode,day):
     print('Primeiro vídeo disponível',f['name'][:90])
     ref=secrets.token_hex(8)
     marker='M'+ref[:10]
-    caption,cover=assets(drive,f,marker)
+    # Legenda opcional para este vídeo. Não altera a descrição no Drive nem o agendamento antigo.
+    custom=os.getenv('LEGENDA_REEL','').strip() if mode in PLAYER_MODES and os.getenv('VIA_DOWNLOADS')=='SIM' else ''
+    caption,cover=assets(drive,dict(f,description=custom) if custom else f,marker)
+    if mode==REEL_MODE:
+        check(caption!=marker,'Preencha a descrição do MP4 no Drive ou LEGENDA_REEL antes de publicar.')
     if os.getenv('VIA_PLAYER')=='SIM':
         check(TYPEABLE_CAPTION.fullmatch(caption),
               'Use uma legenda e hashtags simples pelo player, sem emojis ou acentos. Confira a descrição no Drive.')
@@ -56,12 +62,12 @@ def run(db,drive,phone,mode,day):
     name='meme_'+ref+'.mp4'
     user=env('PERFIL').lower().lstrip('@')
     check(re.fullmatch('[a-z0-9._]{1,30}',user),'Confira o @')
-    if mode=='publicar':
+    if mode in ('publicar',REEL_MODE):
         check(env('AUTORIZAR')=='PUBLICAR @'+user,'Confirme o perfil em AUTORIZAR')
-    reuse=os.getenv('REUSAR_MP4','').strip() if mode in ('galeria','previa') else ''
+    reuse=os.getenv('REUSAR_MP4','').strip() if mode in ('galeria','previa',REEL_MODE) else ''
     if os.getenv('DOCUMENTOS_DIRETO')=='SIM':
-        check(mode=='previa' and reuse and not cover and os.getenv('LIMPAR','NAO')=='NAO',
-              'DOCUMENTOS_DIRETO exige previa com REUSAR_MP4, sem capa do Drive e sem limpeza')
+        check(mode in PLAYER_MODES and reuse and not cover and os.getenv('LIMPAR','NAO')=='NAO',
+              'DOCUMENTOS_DIRETO exige previa ou publicar_reel com REUSAR_MP4, sem capa do Drive e sem limpeza')
     if reuse:
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.mp4',reuse),'Confira REUSAR_MP4')
         name=reuse
@@ -74,8 +80,8 @@ def run(db,drive,phone,mode,day):
     if mode=='publicar':
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
     if visao.enabled():
-        print('Visão | habilitada apenas para prévia | limite',os.getenv('VISAO_MAX','3'),flush=True)
-    print('V3.0 | Iniciando sessão do PhoneGrid.')
+        print('Visão | auxílio à navegação | limite',os.getenv('VISAO_MAX','3'),flush=True)
+    print('V3.1 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
     with phone.session():
         if reuse:
             uri=phone.reuse(name,f['md5Checksum'])
@@ -83,9 +89,11 @@ def run(db,drive,phone,mode,day):
             phone.stage(video,name)
             uri=phone.transfer(video,name,f['md5Checksum'])
         document=is_video_document(uri)
+        if mode==REEL_MODE:
+            check(document,'MP4 por Documentos não confirmado. Publicação bloqueada.')
         if document:
-            check(mode in ('galeria','previa') and not cover and os.getenv('LIMPAR','NAO')=='NAO',
-                  'Documentos disponível apenas em testes sem capa do Drive e sem limpeza.')
+            check(mode in ('galeria','previa',REEL_MODE) and not cover and os.getenv('LIMPAR','NAO')=='NAO',
+                  'Documentos disponível apenas em testes ou no modo publicar_reel autorizado, sem capa do Drive e sem limpeza.')
         cover_name=FIRST_RECENT if first_recent else None
         if cover:
             cover_name=name.replace('.mp4','.png')
@@ -101,9 +109,18 @@ def run(db,drive,phone,mode,day):
         app.prepare(uri,caption,cover_name)
         if mode=='previa':
             print('Prévia validada. Não foi tocado Compartilhar.'); return
-        button=app.button(caption)
-        state('incerto')
-        app.tap(button)
+        if mode==REEL_MODE:
+            # Persista o bloqueio antes do único toque. Um timeout não autoriza reenvio.
+            def before_share():
+                db.execute("INSERT INTO fila VALUES (?,?,?,?,'incerto')",(day,f['id'],f['md5Checksum'],marker))
+                db.commit()
+                print('Publicação | referência',marker,'| incerto até confirmar no perfil.',flush=True)
+            app.share_reel(caption,before_share)
+        else:
+            check(mode=='publicar','Modo sem autorização de publicação.')
+            button=app.button(caption)
+            state('incerto')
+            app.tap(button)
         app.confirm(marker)
         state('confirmado')
         if os.getenv('LIMPAR')=='SIM':
@@ -123,7 +140,7 @@ def main():
     if mode=='revisar':
         import fila
         return
-    check(mode in ('diagnostico','galeria','previa','publicar','teste_visao'),'MODO inválido')
+    check(mode in ('diagnostico','galeria','previa','publicar','teste_visao',REEL_MODE),'MODO inválido')
     now=datetime.datetime.now(ZoneInfo('America/Sao_Paulo'))
     day=slot(now)
     check(os.getenv('CAPA','NAO') in ('SIM','NAO',FIRST_RECENT),'Confira CAPA')
@@ -131,8 +148,9 @@ def main():
         check(os.getenv(flag,'NAO') in ('SIM','NAO'),'Confira '+flag)
     if mode=='teste_visao':
         check(visao.enabled(),'Ative IA_VISAO=SIM para o teste da API.')
+    if mode==REEL_MODE: reel_authorization()
     visao.validate(mode)
-    if mode in ('galeria','previa','publicar','teste_visao'):
+    if mode in ('galeria','previa','publicar','teste_visao',REEL_MODE):
         check(os.path.ismount('/data') and os.path.isdir('/data'),'Monte o volume persistente em /data antes do teste')
     if mode=='publicar':
         if not day: print('Fora do horário'); return
