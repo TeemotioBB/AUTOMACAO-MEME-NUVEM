@@ -499,6 +499,41 @@ class ScreenError(Exception):
 class PlayerBlocked(ScreenError):
     """O comando de revelar os controles não pôde ser confirmado."""
 
+class MissingRoot(ScreenError):
+    """A leitura da janela ativa não retornou a raiz de acessibilidade."""
+
+
+# Só as etapas de criação por Downloads. Nunca repita um gesto ou use esse
+# caminho para a leitura que autoriza o toque final em Compartilhar.
+CREATION_READS=frozenset({
+    'Novo reel','editar capa','rolo da câmera','abertura de Recentes',
+    'seleção da capa','retorno da capa','entrada da legenda',
+    'visto da legenda','retorno da legenda','conferência da legenda',
+})
+
+
+def windows_filter():
+    """Reduza o XML do UIAutomator no próprio aparelho antes de transferir.
+
+    O serializador AOSP escapa '<' nos atributos. Separe as tags sem usar
+    awk ou instalar ferramentas no Android. Guarde o envelope para conferir
+    foco e sobreposições, sem títulos ou nós de outras janelas.
+    """
+    return (
+        r"""sed 's/ title="[^"]*"//g;s/</\n/g' "$f" | ( """
+        # Versões antigas podem ignorar --windows e só devolver <hierarchy>.
+        'keep=1; while IFS= read -r s || [ -n "$s" ]; do case "$s" in '
+        r"""'window '*) keep=0; case "$s" in *' active="true"'*' focused="true"'*' type="TYPE_APPLICATION"'*) keep=1;; esac;; """
+        r"""'/window>'*|'displays>'*|'display '*) keep=0;; """
+        r"""'node '*|'/node>'*) [ "$keep" = 1 ] || continue; """
+        r"""case "$s" in '/node>'*|*' package="com.instagram.android"'*) ;; *) exit 1;; esac;; """
+        r"""'hierarchy '*|'/hierarchy>'*|'/display>'*|'/displays>'*) ;; """
+        r"""''|'?xml '*) continue;; *) exit 1;; esac; """
+        r"""printf '<%s' "$s"; done ) > "$f.ig" || { echo MPERR:MIXED; exit 0; }; """
+        'mv "$f.ig" "$f" || { echo MPERR:FILTER; exit 0; }; '
+    )
+
+
 def reveal_player(x,y):
     # A barra pode sumir em 2,5 s. Faça o toque, a pausa e a captura na
     # mesma chamada ao Android. Uma releitura do XML nunca repete o toque.
@@ -506,22 +541,29 @@ def reveal_player(x,y):
             f'input tap {x:d} {y:d} || {{ echo MPERR:TAP; exit 0; }}; '
             'sleep 0.2; input keyevent KEYCODE_MEDIA_PAUSE || true; ')
 
-def capture_command(path,chunked,detailed=False):
-    option='--compressed ' if chunked and not detailed else ''
+def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False):
+    option='--windows ' if windows else '--compressed ' if chunked and not detailed else ''
     cleanup='rm -f "$f"' if chunked else 'rm -f "$f" "$f.bin"'
+    if windows: cleanup+=' "$f.ig"'
+    # FOCUS também usa a variável f. O subshell protege o caminho temporário.
+    define=('ig() ( '+visao.FOCUS+' ); ' if guarded or windows else '')
+    before=('ig || { sleep 2; ig || { echo MPERR:NOTIG; exit 0; }; }; ' if define else '')
+    after=('ig || { echo MPERR:CHANGED; exit 0; }; ' if define else '')
+    filtered=windows_filter() if windows else ''
     send=f'head -c {BLOCK} "$f.bin"' if chunked else 'cat "$f.bin"'
     # Alguns clientes de exeCommand só aceitam comandos em uma linha.
     return (
         f'umask 077; f={path}; trap \'{cleanup}\' EXIT; '
-        f'msg=$(uiautomator dump {option}"$f" 2>&1); '
+        f'{define}{before}msg=$(uiautomator dump {option}"$f" 2>&1); {after}'
         'if [ ! -s "$f" ]; then case "$msg" in '
-        '*idle*) echo MPERR:IDLE ;; '
         '*[Pp]ermission*|*SecurityException*) echo MPERR:PERMISSION ;; '
-        '*[Nn]ull*|*root*) echo MPERR:ROOT ;; '
+        '*idle*) echo MPERR:IDLE ;; '
+        '*[Nn]ull*[Rr]oot*|*[Rr]oot*[Nn]ull*) echo MPERR:ROOT ;; '
+        '*NullPointerException*) echo MPERR:NULL ;; '
         '*"not found"*) echo MPERR:UNAVAILABLE ;; '
         '*) echo MPERR:EMPTY ;; esac; '
         f'elif [ "$(wc -c < "$f")" -gt {MAX_XML} ]; then echo MPERR:LARGE; '
-        'else if gzip -c < "$f" > "$f.bin" 2>/dev/null; then fmt=G; '
+        f'else {filtered}if gzip -c < "$f" > "$f.bin" 2>/dev/null; then fmt=G; '
         'else fmt=X; cat "$f" > "$f.bin" || exit 1; fi; '
         'echo "MPUI:$fmt:$(wc -c < "$f.bin"):0:"; '
         f'{send} | base64; echo :MPEND; fi'
@@ -529,10 +571,16 @@ def capture_command(path,chunked,detailed=False):
 
 def unpack_block(raw,index):
     errors={'IDLE':'tela em movimento', 'PERMISSION':'permissão negada ao UIAutomator',
-            'ROOT':'janela sem raiz acessível', 'EMPTY':'UIAutomator sem arquivo',
+            'NULL':'erro interno do UIAutomator', 'EMPTY':'UIAutomator sem arquivo',
+            'NOTIG':'Instagram sem foco confirmado antes da leitura',
+            'CHANGED':'Instagram perdeu o foco durante a leitura',
+            'MIXED':'janela mista ou formato de janelas incompatível',
+            'FILTER':'falha ao filtrar a janela do Instagram',
             'UNAVAILABLE':'UIAutomator indisponível', 'LARGE':'XML acima de 1 MiB'}
     if not raw: raise ScreenError('resposta vazia do PhoneGrid')
     error=re.search(r'MPERR:([A-Z]+)',raw)
+    if error and error[1]=='ROOT':
+        raise MissingRoot('janela sem raiz acessível')
     if error and error[1]=='FOCUS':
         raise PlayerBlocked('MovieActivity fora de foco ou foco indisponível. Toque central cancelado')
     if error and error[1]=='TAP':
@@ -549,17 +597,8 @@ def unpack_block(raw,index):
         raise ScreenError('bloco de tela inválido') from None
     return header[1],int(header[2]),payload
 
-def parse_screen(fmt,payload,allow_resolver=False,player=False,downloads=False):
-    if fmt=='G':
-        try:
-            with gzip.GzipFile(fileobj=io.BytesIO(payload)) as source:
-                xml=source.read(MAX_XML+1)
-        except (OSError,EOFError,zlib.error):
-            raise ScreenError('captura compactada incompleta ou inválida') from None
-    else:
-        xml=payload
-    if len(xml)>MAX_XML: raise ScreenError('XML acima de 1 MiB')
-    if b'<!DOCTYPE' in xml or xml.count(b'<hierarchy')!=1:
+def ordinary_window(xml):
+    if b'<!DOCTYPE' in xml or b'<displays' in xml or xml.count(b'<hierarchy')!=1:
         raise ScreenError('hierarquia da tela ausente ou ambígua')
     # Isole a hierarquia de eventuais mensagens do sistema. Nunca complete
     # tags ausentes nem aproveite parte de uma tela para decidir um toque.
@@ -572,6 +611,62 @@ def parse_screen(fmt,payload,allow_resolver=False,player=False,downloads=False):
         line,col=exc.position
         raise ScreenError(f'XML inválido na linha {line}, coluna {col}') from None
     if root.tag!='hierarchy': raise ScreenError('hierarquia inválida')
+    return root
+
+
+def instagram_window(xml):
+    """Valide o documento inteiro. Nunca procure a primeira hierarquia por texto."""
+    if b'<!' in xml: raise ScreenError('XML de janelas inesperado')
+    try:
+        root=ET.fromstring(xml)
+    except (ET.ParseError,ValueError,LookupError):
+        raise ScreenError('XML de janelas inválido ou incompleto') from None
+    if root.tag=='hierarchy':
+        # Em versões sem suporte, --windows pode ser ignorado pelo comando.
+        source='janela única'
+        tree=root
+    elif root.tag=='displays':
+        if any(d.tag!='display' for d in root):
+            raise ScreenError('formato dos monitores não reconhecido')
+        displays=[d for d in root if d.get('id')=='0']
+        windows=list(root.iter('window'))
+        active=[w for w in windows if w.get('active')=='true']
+        focused=[w for w in windows if w.get('focused')=='true']
+        if (len(displays)!=1 or len(active)!=1 or active!=focused or active[0] not in displays[0]
+                or active[0].get('type')!='TYPE_APPLICATION' or active[0].find('window') is not None):
+            raise ScreenError('janela ativa e foco não coincidem em um único aplicativo')
+        if any(w.get('type')=='TYPE_ACCESSIBILITY_OVERLAY' for w in windows):
+            raise ScreenError('sobreposição de acessibilidade na tela')
+        trees=active[0].findall('hierarchy')
+        if len(trees)!=1:
+            raise ScreenError('janela focada sem hierarquia única')
+        tree=trees[0]
+        source='janela ativa e focada'
+    else:
+        raise ScreenError('formato da leitura alternativa não reconhecido')
+    if len(tree)==0:
+        raise ScreenError('janela focada sem elementos acessíveis')
+    if any(n.tag!='node' or n.get('package')!=APP for n in tree.iter() if n is not tree):
+        raise ScreenError('janela do Instagram não isolada')
+    print('Tela | leitura alternativa |',source,'do Instagram',flush=True)
+    return tree
+
+
+def parse_screen(fmt,payload,allow_resolver=False,player=False,downloads=False,*,windows=False):
+    if fmt=='G':
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(payload)) as source:
+                xml=source.read(MAX_XML+1)
+        except (OSError,EOFError,zlib.error):
+            raise ScreenError('captura compactada incompleta ou inválida') from None
+    else:
+        xml=payload
+    if len(xml)>MAX_XML: raise ScreenError('XML acima de 1 MiB')
+    if windows:
+        if allow_resolver or player or downloads: raise ScreenError('leitura alternativa fora do Instagram')
+        root=instagram_window(xml)
+    else:
+        root=ordinary_window(xml)
     all_nodes=[n for n in root.iter('node') if n.get('visible-to-user')!='false']
     packages={n.get('package') for n in all_nodes if n.get('package')}
     if packages & {'com.android.permissioncontroller','com.google.android.permissioncontroller'}:
@@ -592,6 +687,7 @@ def parse_screen(fmt,payload,allow_resolver=False,player=False,downloads=False):
         if packages & RESOLVERS: raise ScreenError('janela do sistema em primeiro plano')
         raise ScreenError('Instagram não está visível na janela atual')
     return nodes
+
 
 def editor_pair(nodes):
     return bool(find(nodes,['editar vídeo','editar video','edit video']) and next_buttons(nodes))
@@ -962,10 +1058,12 @@ class Instagram:
         self.vision=visao.Vision(phone)
         self.ready_caption=None
         self.cover_confirmed=False
-    def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False):
+    def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False,
+                 *,guarded=False,windows=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
         try:
-            cmd=capture_command(path,chunked,detailed=downloads or player or reveal is not None or detail)
+            cmd=capture_command(path,chunked,detailed=downloads or player or reveal is not None or detail,
+                                guarded=guarded,windows=windows)
             if player and reveal is not None: cmd=reveal_player(*reveal)+cmd
             fmt,size,data=unpack_block(self.shell(cmd),0)
             if not 0<size<=MAX_XML: raise ScreenError('tamanho de captura inválido')
@@ -983,7 +1081,7 @@ class Instagram:
                     parts.append(part)
                 data=b''.join(parts)
             if len(data)!=size: raise ScreenError('captura incompleta')
-            return parse_screen(fmt,data,allow_resolver,player,downloads)
+            return parse_screen(fmt,data,allow_resolver,player,downloads,windows=windows)
         except (OSError,RuntimeError):
             raise ScreenError('falha de comunicação com exeCommand') from None
         finally:
@@ -993,10 +1091,31 @@ class Instagram:
                 except (OSError,RuntimeError):
                     print('Aviso. Não foi possível confirmar a remoção da captura temporária.')
 
+    def _recover_window(self,step):
+        print(f'Tela | {step} | consultando janelas do Android uma vez, sem novo toque.',flush=True)
+        time.sleep(2)
+        try:
+            nodes=self._capture(chunked=True,windows=True)
+        except ScreenError as exc:
+            raise RuntimeError(f'Falha ao ler a tela de {step}. Leitura alternativa | {exc}.') from None
+        visual_guard(nodes)
+        if step=='Novo reel':
+            check(find(nodes,REEL_TITLES) and not next_buttons(nodes) and not feed_visible(nodes)
+                  and cover_find(nodes,EDIT_COVER) and publish_screen(nodes),
+                  'Tela | A janela recuperada não confirma Novo reel. Avançar não será repetido.')
+        print(f'Tela | {step} | leitura recuperada | elementos',len(nodes),flush=True)
+        return nodes
+
     def screen(self,step='Instagram',allow_resolver=False,player=False,reveal=None,downloads=False):
+        can_recover=(step in CREATION_READS and os.getenv('MODO') in PLAYER_MODES
+                     and os.getenv('VIA_DOWNLOADS')=='SIM' and os.getenv('VIA_PLAYER')=='SIM'
+                     and not (allow_resolver or player or downloads) and reveal is None)
+        retry_root=False
         for attempt in (1,2):
             point=reveal if attempt==1 else None
-            if point is None: time.sleep(3 if attempt==1 else 2)
+            if point is None:
+                delay=3 if attempt==1 else 2
+                time.sleep(4 if retry_root else delay)
             try:
                 # Na prévia pelo player, use blocos já na primeira leitura das telas grandes.
                 # Preserve a leitura completa feita logo após o toque, mesmo se
@@ -1007,12 +1126,17 @@ class Instagram:
                 blocks=(complete and not player) or downloads or (player and allow_resolver) or point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
                                        step in ('perfil','editor do Reel','Novo reel','conferência da legenda'))
                 return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player,
-                                     reveal=point,downloads=downloads,detail=complete and attempt==1
+                                     reveal=point,downloads=downloads,guarded=retry_root,detail=complete and attempt==1
                                      and step not in ('abertura do Instagram','perfil'))
             except PlayerBlocked as exc:
                 raise RuntimeError(str(exc)) from None
             except ScreenError as exc:
                 print(f'Tela | {step} | tentativa {attempt}/2 | {exc}',flush=True)
+                if can_recover and isinstance(exc,MissingRoot):
+                    if attempt==2:
+                        return self._recover_window(step)
+                    retry_root=True
+                    print('Tela | aguardando 4 s e conferindo o foco sem repetir a ação.',flush=True)
                 if attempt==2:
                     raise RuntimeError(f'Falha ao ler a tela de {step}. {exc}.') from None
     def tap(self,node):
