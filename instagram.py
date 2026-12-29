@@ -74,6 +74,16 @@ def next_buttons(nodes):
         re.fullmatch(r'(?:avançar|next)(?:\s*(?:→|➜|➔|>))?',text) for text in label(n))]
 
 FIRST_RECENT='PRIMEIRA'
+
+
+def cover_first():
+    if os.getenv('VIA_DOWNLOADS')!='SIM' or os.getenv('CAPA')!=FIRST_RECENT:
+        return False
+    ordem=os.getenv('ORDEM_REEL','CAPA_PRIMEIRO')
+    check(ordem in ('CAPA_PRIMEIRO','LEGENDA_PRIMEIRO'),'Confira ORDEM_REEL.')
+    return ordem=='CAPA_PRIMEIRO'
+
+
 EDIT_COVER={'editar capa','edit cover'}
 CAMERA_ROLL={'adicionar do rolo da câmera','adicionar do rolo da camera',
              'adicionar da galeria','add from camera roll','add from gallery'}
@@ -687,28 +697,56 @@ def caption_command(caption,proof):
             "input text '"+caption.replace(' ','%s')+"' && echo MPCAPTYPED")
 
 
-def caption_done(nodes,caption):
-    """Aceite o visto somente em uma tela separada da legenda com o valor exato."""
-    visual_guard(nodes)
-    check(not feed_visible(nodes) and not publish_screen(nodes) and not find(nodes,EDIT_COVER|CAMERA_ROLL|RECENTS)
-          and not next_buttons(nodes),'Legenda | Tela incompatível com a confirmação.')
-    titles=find(nodes,CAPTION_TITLES)
-    title=unique(same_control(titles),'título da legenda')
-    box=bounds(title)
-    check(box,'Legenda | Título sem posição.')
-    fields=[n for n in nodes if n.get('enabled')=='true' and caption_matches(n,caption)
-            and (editable(n) or caption_mark(n))]
-    unique(same_control(fields),'legenda digitada')
+DONE_LABELS={'concluir','concluido','pronto','done','ok','confirmar','confirm','salvar','save','✓','✔'}
+DONE_IDS={'action_bar_button_done','done_button','confirm_button','save_button'}
+BAD_TICK=re.compile(r'compartilhar|publicar|enviar|rascunho|excluir|cancelar|fechar|descartar|'
+                    r'share|send|delete|discard|draft|close|cancel|publish|post_button|more_options|menu_button',re.I)
+
+
+def top_confirmation(nodes,titles,step):
+    """O visto deve ser único e alinhado ao título, inclusive se não tiver texto."""
+    header=unique(same_control(cover_find(nodes,titles)),'título de '+step)
+    box=bounds(header)
     boxes=visible_boxes(nodes)
     width=max(b[2] for _,b in boxes)
     cy=(box[1]+box[3])/2
-    done=find(nodes,{'concluir','pronto','concluído','done','ok','✓','✔'},
-              ['action_bar_button_done','done_button','confirm_button'])
-    targets=[n for n,(l,t,r,b) in boxes if l>=max(box[2],width*.72) and t<=cy<=b
-             and r-l<=width*.27 and b-t<=width*.27 and n.get('enabled')=='true'
-             and (n in done or (n.get('clickable')=='true' and not any(label(n))))
-             and not re.search(r'share|send|delete|discard|close|cancel|post_button',player_id(n),re.I)]
-    return unique(same_control(targets),'confirmação da legenda')
+    check(width>=160 and cy<=width*.45,step+' | Título fora do cabeçalho.')
+    candidates=[]
+    for n,(l,t,r,b) in boxes:
+        if l<max(box[2],width*.72) or not t<=cy<=b or r-l>width*.27 or b-t>width*.27:
+            continue
+        words=cover_words(n)
+        rid=player_id(n)
+        if n.get('enabled')!='true': continue
+        if words&DONE_LABELS or rid in DONE_IDS or (not words and n.get('clickable')=='true'):
+            candidates.append(n)
+    print(step,'| controles de confirmação no alto à direita',len(same_control(candidates)),flush=True)
+    done=unique(same_control(candidates),'confirmação de '+step)
+    x,y=center(done)
+    for n,(l,t,r,b) in boxes:
+        if not (l<=x<r and t<=y<b): continue
+        words=cover_words(n)
+        check(n.get('enabled')!='false' and not BAD_TICK.search(player_id(n)) and
+              not (words-DONE_LABELS) and not editable(n) and
+              (n.get('clickable')!='true' or n in candidates),
+              step+' | Ação incompatível sobre o visto. Nenhum toque.')
+    return done
+
+
+def caption_done(nodes,caption,*,allow_inline=False):
+    """Confirme o texto antes do visto, inclusive com o título Novo reel."""
+    visual_guard(nodes)
+    check(not feed_visible(nodes) and not publish_screen(nodes) and not find(nodes,EDIT_COVER|CAMERA_ROLL|RECENTS)
+          and not next_buttons(nodes),'Legenda | Tela incompatível com a confirmação.')
+    inline=bool(find(nodes,REEL_TITLES))
+    check(not inline or allow_inline,'Legenda | Confirmação na tela de Novo reel não prevista.')
+    field=unique(caption_fields(nodes,caption),'legenda digitada')
+    check(caption_matches(field,caption) and (editable(field) or caption_mark(field)
+          or (inline and field.get('focused')=='true')) and not OTHER_INPUT.search(player_id(field)),
+          'Legenda | Texto divergente ou campo inesperado. Não vou digitar de novo.')
+    check(not any(n is not field and n.get('focused')=='true' and editable(n) for n in nodes),
+          'Legenda | Outro campo com foco.')
+    return top_confirmation(nodes,REEL_TITLES if inline else CAPTION_TITLES,'Legenda')
 
 
 def editor_next(nodes):
@@ -753,19 +791,31 @@ SHARE_LABELS={'compartilhar','share','compartilhar reel','share reel'}
 DRAFT_LABELS={'salvar rascunho','save draft'}
 
 
-def share_target(nodes,caption):
-    """A publicação avulsa exige o par de botões e a legenda da tela Novo reel."""
+def reel_footer(nodes,*,cover_confirmed=False):
+    """Apenas verifica a tela e a posição dos dois botões fixos, sem tocar."""
     visual_guard(nodes)
+    # Após o visto do texto, a capa pode ficar acima da parte visível do formulário.
+    scrolled=cover_confirmed and sum(bool(cover_find(nodes,labels)) for labels in (
+        {'marcar pessoas','tag people'}, {'adicionar localização','add location'},
+        {'renomear áudio','rename audio'}, {'adicionar rótulo de IA','add AI label'},
+        {'público','audience'}, {'hashtags','# hashtags'}))>=2
     check(not feed_visible(nodes) and find(nodes,{'novo reel','new reel','novo vídeo do reels','new reels'})
-          and find(nodes,EDIT_COVER) and not find(nodes,RECENTS|CAMERA_ROLL) and not next_buttons(nodes),
+          and (cover_find(nodes,EDIT_COVER) or scrolled)
+          and not cover_find(nodes,RECENTS|CAMERA_ROLL|CROP_LABELS) and not next_buttons(nodes),
           'Novo reel não confirmado. Compartilhar bloqueado.')
-    checked_caption(nodes,caption)
     button=unique(same_control(find(nodes,SHARE_LABELS)),'Compartilhar em Novo reel')
     draft=unique(same_control(find(nodes,DRAFT_LABELS)),'Salvar rascunho em Novo reel')
     lx,ly=center(draft)
     x,y=center(button)
     boxes=visible_boxes(nodes)
     w,h=max(r for _,(_,_,r,_) in boxes),max(b for _,(_,_,_,b) in boxes)
+    if cover_confirmed:
+        title=unique(same_control(cover_find(nodes,REEL_TITLES)),'título de Novo reel')
+        cy=center(title)[1]
+        check(not any(l>=w*.72 and t<=cy<=b and (n.get('clickable')=='true' or
+                      cover_words(n)&DONE_LABELS or player_id(n) in DONE_IDS)
+                      for n,(l,t,r,b) in boxes),
+              'Legenda | Ação ainda visível no alto à direita. Compartilhar bloqueado.')
     check(w>=160 and h>w and lx<w*.48 and x>w*.53 and y>=h*.65 and abs(y-ly)<=h*.035
           and bounds(draft)[2]<=bounds(button)[0],
           'Posições de Compartilhar e Salvar rascunho divergentes.')
@@ -776,6 +826,35 @@ def share_target(nodes,caption):
               and not re.search(r'draft|discard|delete|cancel',player_id(n),re.I),
               'Controle incompatível sobre Compartilhar.')
     return x,y
+
+
+def share_target(nodes,caption,*,cover_confirmed=False):
+    """Só retorna o alvo com o texto completo e o rodapé da própria tela Novo reel."""
+    point=reel_footer(nodes,cover_confirmed=cover_confirmed)
+    checked_caption(nodes,caption)
+    return point
+
+
+def blank_reel(nodes,caption):
+    """O toque em Editar capa precede o teclado. Não sobrescreva rascunhos."""
+    reel_footer(nodes)
+    field=unique(caption_fields(nodes,caption),'campo vazio da legenda')
+    check_empty_caption(field)
+    check(bounds(field) and field.get('focused')!='true' and
+          not any(editable(n) and n.get('focused')=='true' for n in nodes),
+          'Legenda | Entrada já ativa ou sem posição em Novo reel.')
+    button=checked_edit_cover(nodes,cover_find(nodes,EDIT_COVER))
+    _,top,_,bottom=bounds(field)
+    footer=min(bounds(n)[1] for n in find(nodes,SHARE_LABELS|DRAFT_LABELS) if bounds(n))
+    check(bounds(button)[3]<=top and bottom<=footer,
+          'Capa | Campo de legenda fora da área entre capa e rodapé.')
+    x,y=center(field)
+    for n,(l,t,r,b) in visible_boxes(nodes):
+        if n is field or not (l<=x<r and t<=y<b): continue
+        check(not COVER_DANGEROUS.search(' '.join([player_id(n).casefold(),*cover_words(n)]))
+              and (n.get('clickable')!='true' or not cover_words(n) or caption_mark(n)),
+              'Legenda | Outro controle sobre o campo. Nenhum toque.')
+    return field
 
 
 def visual_point(stage,reading,nodes,caption=None,confirm_advance=None):
@@ -882,6 +961,7 @@ class Instagram:
         self.advisor=ScreenAdvisor()
         self.vision=visao.Vision(phone)
         self.ready_caption=None
+        self.cover_confirmed=False
     def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
         try:
@@ -957,14 +1037,15 @@ class Instagram:
         else:
             self.tap(node)
 
-    def _open_roll(self,nodes,caption):
+    def _open_roll(self,nodes,caption,*,before_text=False):
         visual_guard(nodes)
         choices=cover_find(nodes,EDIT_COVER)
         original=None
-        if not choices and visao.enabled():
+        if not choices and visao.enabled() and not before_text:
             self._visual_tap('capa',nodes,caption)
         else:
             original=checked_edit_cover(nodes,choices)
+            print('Capa | Editar capa | posição',bounds(original),'| ponto',center(original),flush=True)
             self._cover_tap(original)
         print('Capa | Editar capa acionado. Conferindo a tela.',flush=True)
         previous=None
@@ -991,7 +1072,8 @@ class Instagram:
                 check(not retried and original is not None and caption and os.getenv('MODO')=='previa',
                       'Capa | Editar capa não abriu. Continuamos em Novo reel.')
                 button=checked_edit_cover(nodes,cover_find(nodes,EDIT_COVER))
-                share_target(nodes,caption)
+                if before_text: blank_reel(nodes,caption)
+                else: share_target(nodes,caption)
                 check(bounds(button)==bounds(original) and not cover_find(nodes,CROP_LABELS|CAMERA_ROLL|RECENTS),
                       'Capa | A tela de Novo reel mudou. Nenhum novo toque.')
                 decision=(state,bounds(button))
@@ -1018,9 +1100,9 @@ class Instagram:
             nodes=self.screen('abertura de Recentes')
         return nodes
 
-    def cover(self,nodes,name,caption=None):
+    def cover(self,nodes,name,caption=None,*,before_text=False):
         live=os.getenv('MODO')==REEL_MODE
-        nodes=self._open_roll(nodes,caption)
+        nodes=self._open_roll(nodes,caption,before_text=before_text)
         visual_guard(nodes)
         if name==FIRST_RECENT:
             check(os.getenv('MODO') in PLAYER_MODES,'Primeira foto exige o fluxo autorizado')
@@ -1038,12 +1120,18 @@ class Instagram:
         nodes=self.screen('seleção da capa')
         visual_guard(nodes)
         if find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER):
-            check(not live,'O Instagram voltou sem mostrar o visto da capa. Nenhuma publicação.')
+            check(not live and not before_text,'O Instagram voltou sem mostrar o visto da capa. Nenhuma publicação.')
             return nodes
         check(not cover_find(nodes,RECENTS),'Recentes continua aberto. Seleção da capa não confirmada.')
-        try: done=cover_done(nodes)
+        try:
+            if before_text:
+                check(cover_state(nodes)=='editar capa' and (cover_find(nodes,CROP_LABELS) or
+                      any(roll_label(s) for n in nodes for s in cover_words(n))),
+                      'Capa | Não reconheci a edição da foto escolhida.')
+                done=top_confirmation(nodes,EDIT_COVER,'Capa')
+            else: done=cover_done(nodes)
         except RuntimeError as exc:
-            if not visao.enabled() or 'confirmação de capa (alvos encontrados 0)' not in str(exc): raise
+            if before_text or not visao.enabled() or 'confirmação de capa (alvos encontrados 0)' not in str(exc): raise
             self._visual_tap('concluir',nodes)
         else:
             if live:
@@ -1058,7 +1146,7 @@ class Instagram:
         if not find(nodes,REEL_TITLES) and cover_state(nodes)=='editar capa':
             nodes=self.screen('retorno da capa')
         visual_guard(nodes)
-        check(find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER),'Não retornou a Novo reel após a capa')
+        check(find(nodes,REEL_TITLES) and cover_find(nodes,EDIT_COVER),'Não retornou a Novo reel após a capa')
         return nodes
 
     def _visual_tap(self,stage,nodes,caption=None,reading=None):
@@ -1278,7 +1366,7 @@ class Instagram:
             print(f'Player | abrindo o MP4 conferido. Tentativa {attempt}/2.',flush=True)
             self._player_target(uri)
             nodes=self.screen('editor do Reel')
-            if visao.enabled() or os.getenv('MODO')==REEL_MODE or len(next_buttons(nodes))>1:
+            if cover_first() or visao.enabled() or os.getenv('MODO')==REEL_MODE or len(next_buttons(nodes))>1:
                 nodes,feed=self._visual_editor(nodes,caption)
                 if not feed and not visao.enabled():
                     check(caption_fields(nodes,caption),
@@ -1353,7 +1441,8 @@ class Instagram:
               'Instagram ignorou o texto Unicode. Teste a legenda simples sem emojis ou acentos.')
         if original is not None:
             check_empty_caption(original)
-            self.tap(original)
+            if cover_first(): self._focused_tap(center(original))
+            else: self.tap(original)
         for attempt in (1,2):
             direct=attempt==1 and original is not None and original.get('class')=='android.widget.EditText'
             active=[] if direct else self.screen('entrada da legenda')
@@ -1401,8 +1490,35 @@ class Instagram:
         print('Legenda | texto completo confirmado em Novo reel.',flush=True)
         return nodes
 
+    def _prepare_cover_first(self,nodes,caption):
+        """Sequência da gravação. Os dois vistos ficam no mesmo canto em telas diferentes."""
+        print('Instagram | Novo reel. Capa antes da legenda.',flush=True)
+        blank_reel(nodes,caption)
+        nodes=self.cover(nodes,FIRST_RECENT,caption,before_text=True)
+        field=blank_reel(nodes,caption)
+        self.cover_confirmed=True
+        print('Capa | retorno a Novo reel confirmado. Abrindo a legenda.',flush=True)
+        self._type_caption(caption,original=field)
+        # O título pode continuar Novo reel com o teclado aberto. Voltar aqui
+        # poderia remover o visto antes de o Instagram confirmar o texto.
+        nodes=self.screen('visto da legenda')
+        done=caption_done(nodes,caption,allow_inline=True)
+        self._focused_tap(center(done))
+        print('Legenda | texto conferido e visto acionado uma vez.',flush=True)
+        nodes=self.screen('retorno da legenda')
+        if not publish_screen(nodes):
+            visual_guard(nodes)
+            check(find(nodes,REEL_TITLES|CAPTION_TITLES) and not feed_visible(nodes),
+                  'Legenda | Não voltou a Novo reel. Nenhum novo toque.')
+            print('Legenda | aguardando o rodapé sem repetir o visto.',flush=True)
+            nodes=self.screen('retorno da legenda')
+        share_target(nodes,caption,cover_confirmed=self.cover_confirmed)
+        print('Legenda | texto completo confirmado em Novo reel.',flush=True)
+        return nodes
+
     def prepare(self,uri,caption,cover_name=None):
         self.ready_caption=None
+        self.cover_confirmed=False
         visao.validate_navigation()
         live=os.getenv('MODO')==REEL_MODE
         if live:
@@ -1420,6 +1536,12 @@ class Instagram:
         self.profile()
         print("Instagram | perfil conferido. Abrindo o vídeo.",flush=True)
         nodes,reel=self._open_video(uri,caption)
+        if cover_name==FIRST_RECENT and cover_first():
+            check(reel and TYPEABLE_CAPTION.fullmatch(caption),'Confira o formato Reel e a legenda.')
+            nodes=self._prepare_cover_first(nodes,caption)
+            button=self.button(caption,nodes)
+            if live: self.ready_caption=caption
+            return button
         if visao.enabled() and not caption_fields(nodes,caption):
             check(find(nodes,REEL_TITLES) or (publish_screen(nodes) and find(nodes,EDIT_COVER)),
                   'Visão | Novo reel não confirmado. Avançar não será repetido.')
@@ -1485,7 +1607,9 @@ class Instagram:
         check(reel_authorization()==self.user and self.ready_caption==caption and caption,
               'Publicação sem prévia preparada nesta sessão.')
         self.ready_caption=None
-        point=share_target(self.screen('conferência final de Novo reel'),caption)
+        check(not cover_first() or self.cover_confirmed,'Capa sem confirmação nesta sessão.')
+        point=share_target(self.screen('conferência final de Novo reel'),caption,
+                           cover_confirmed=self.cover_confirmed)
         before_share()
         self._focused_tap(point)
         print('Instagram | Compartilhar acionado uma vez. Conferindo no perfil.',flush=True)

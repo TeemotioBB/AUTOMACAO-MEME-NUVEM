@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
 from services import (Drive,Phone,env,check,is_video_document,REEL_MODE,PLAYER_MODES,reel_authorization,
                       auto_mp4,auto_preview,DOCUMENT_BASE)
-from instagram import Instagram,FIRST_RECENT,TYPEABLE_CAPTION
+from instagram import Instagram,FIRST_RECENT,TYPEABLE_CAPTION,cover_first
 
 def reserve(db,mode):
     if mode not in ('galeria','previa','teste_visao',REEL_MODE): return True
@@ -56,12 +56,15 @@ def run(db,drive,phone,mode,day):
     # Legenda opcional para este vídeo. Não altera a descrição no Drive nem o agendamento antigo.
     custom=os.getenv('LEGENDA_REEL','').strip() if mode in PLAYER_MODES and os.getenv('VIA_DOWNLOADS')=='SIM' else ''
     caption,cover=assets(drive,dict(f,description=custom) if custom else f,marker)
-    if mode==REEL_MODE:
-        check(caption!=marker,'Preencha a descrição do MP4 no Drive ou LEGENDA_REEL antes de publicar.')
+    if mode==REEL_MODE or cover_first():
+        check(caption!=marker,'Preencha a descrição do MP4 no Drive ou LEGENDA_REEL antes de iniciar.')
     if os.getenv('VIA_PLAYER')=='SIM':
         check(TYPEABLE_CAPTION.fullmatch(caption),
               'Use uma legenda e hashtags simples pelo player, sem emojis ou acentos. Confira a descrição no Drive.')
     print('Legenda validada para envio, caracteres',len(caption),'| capa',os.getenv('CAPA','NAO'))
+    if cover_first():
+        print('Ordem | capa, legenda e conferência final | legenda de',
+              'LEGENDA_REEL' if custom else 'Drive ou banco de legendas',flush=True)
     if caption==marker:
         print('Legenda contém apenas a referência. A descrição do MP4 está vazia.')
     if mode=='diagnostico':
@@ -93,7 +96,8 @@ def run(db,drive,phone,mode,day):
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
     if visao.enabled():
         print('Visão | auxílio à navegação | limite',os.getenv('VISAO_MAX','3'),flush=True)
-    print('V3.2.3 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
+    print('V3.2.5 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
+    if mode=='previa': print('Prévia | Compartilhar bloqueado durante todo o teste.',flush=True)
     with phone.session():
         if automatic:
             uri=phone.auto_copy(f['md5Checksum'])
