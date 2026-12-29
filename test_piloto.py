@@ -62,8 +62,14 @@ class Tests(unittest.TestCase):
         def n(t='',id='',cls='view'):
             return ET.Element('node',{'enabled':'true','text':t,'class':cls,'resource-id':id,'bounds':'[1,2][5,8]','clickable':'true'})
         profile=[n('teste','action_bar_title'),n('Editar perfil'),n('Reels')]
-        cap=[n('M123','caption','android.widget.EditText'),n('Compartilhar')]
-        app.screen=Mock(side_effect=[[n('Perfil')],profile,[n('Reel')],[n('Legenda','caption','android.widget.EditText')],cap,[n('Perfil')],profile,[n('','clips_grid_item')],[n('teste'),n('M123','caption')]])
+        hint=n('Escreva uma legenda e adicione hashtags...','caption','android.widget.EditText')
+        done=n('M123','caption','android.widget.EditText')
+        novo=[done,n('Editar capa'),n('Compartilhar')]
+        def at(node,b): node.set('bounds',b); return node
+        roll=[at(n(''),'[0,0][720,1600]'),at(n('','gallery_thumbnail'),'[0,200][240,520]')]
+        app.screen=Mock(side_effect=[[n('Perfil')],profile,[n('Avançar')],[hint,n('Compartilhar')],novo,
+            [n('Adicionar do rolo da câmera')],roll,[n('Concluir')],novo,novo,
+            [n('Perfil')],profile,[n('','clips_grid_item')],[n('teste'),n('M123','caption')]])
         self.p.shell.return_value=''
         with patch('instagram.time.sleep'):
             app.prepare('content://media/external/video/media/1','M123')
@@ -100,6 +106,9 @@ class Tests(unittest.TestCase):
     def test_no_cover_guess(self):
         app=Instagram(self.p,'teste')
         n=lambda t: ET.Element('node',{'enabled':'true','text':t,'bounds':'[1,2][5,8]'})
-        app.screen=Mock(side_effect=[[n('Add from gallery')],[n('other.png')]])
-        with self.assertRaises(RuntimeError): app.cover([n('Edit cover')],'target.png')
+        app.screen=Mock(side_effect=[[n('Add from gallery')],[n('')]])
+        with self.assertRaises(RuntimeError): app.cover([n('Edit cover')])
         self.assertEqual(self.p.shell.call_count,2)
+    def test_plain_caption(self):
+        from instagram import plain
+        self.assertEqual(plain("Essa página 😂 M1a'$"),'Essa pagina M1a')
