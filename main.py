@@ -96,7 +96,7 @@ def run(db,drive,phone,mode,day):
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
     if visao.enabled():
         print('Visão | auxílio à navegação | limite',os.getenv('VISAO_MAX','3'),flush=True)
-    print('V3.2.6 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
+    print('V3.2.7 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
     if mode=='previa': print('Prévia | Compartilhar bloqueado durante todo o teste.',flush=True)
     with phone.session():
         if automatic:
@@ -133,6 +133,9 @@ def run(db,drive,phone,mode,day):
         app=Instagram(phone,user,auto_name=name) if automatic else Instagram(phone,user)
         app.prepare(uri,caption,cover_name)
         if mode=='previa':
+            if app.preview_warning is True:
+                print('Prévia | capa e legenda conferidas. Publicação bloqueada. Não foi tocado Compartilhar.')
+                return
             print('Prévia validada. Não foi tocado Compartilhar.'); return
         if mode==REEL_MODE:
             # Persista o bloqueio antes do único toque. Um timeout não autoriza reenvio.

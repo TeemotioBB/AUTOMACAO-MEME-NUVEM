@@ -292,7 +292,7 @@ def player_center(nodes,shell):
     print('Player | centro identificado via',method,flush=True)
     return x,y
 
-# Estas normalizações valem só para a capa. Nunca altere a legenda nem o nome do MP4.
+# Normalize apenas rótulos da interface. Nunca altere a legenda nem o nome do MP4.
 CROP_LABELS={'cortar imagem do perfil','cortar foto do perfil','cortar para o perfil',
              'crop profile picture','crop profile image','crop for profile'}
 COVER_DANGEROUS=re.compile(
@@ -318,6 +318,39 @@ def cover_words(n):
 def cover_find(nodes,labels):
     wanted={cover_word(v) for v in labels}
     return [n for n,_ in visible_boxes(nodes) if n.get('enabled')=='true' and cover_words(n)&wanted]
+
+
+def contains_control(parent,child):
+    """Uma caixa maior não prova parentesco. Exija a relação no XML do Android."""
+    if parent is child or not len(parent): return False
+    box,inner=bounds(parent),bounds(child)
+    return bool(box and inner and box[0]<=inner[0] and box[1]<=inner[1]
+                and box[2]>=inner[2] and box[3]>=inner[3]
+                and any(item is child for item in parent.iter('node')))
+
+
+def passive_layout(n,target,other=None):
+    """Reconheça só agrupadores estruturais, sem ação própria, que contêm o alvo."""
+    if (n.get('enabled')!='true'
+            or n.get('class') not in PLAYER_LAYOUTS|{'androidx.constraintlayout.widget.ConstraintLayout',
+                                             'androidx.recyclerview.widget.RecyclerView',
+                                             'android.widget.ScrollView'}
+            or any(n.get(a)=='true' for a in ('clickable','long-clickable','checkable','editable'))
+            or bounds(n)==bounds(target) or not contains_control(n,target)):
+        return False
+    rid=player_id(n).casefold()
+    if re.search(r'cancel|discard|delete|remove|close|send|publish|_button$|_btn$',rid): return False
+    words=cover_words(n)
+    if other is not None and contains_control(n,other):
+        # Um pai comum pode descrever as duas ações, inclusive "draft" no id.
+        return not words or words<=SHARE_LABELS|DRAFT_LABELS or words in (
+            {'salvar rascunho, compartilhar'},{'save draft, share'})
+    return not words and not re.search(r'draft|(?:^|_)share$|post_button',rid)
+
+
+def action_id(n):
+    # O prefixo da tela não é o nome da ação. Preserve share_button, delete etc.
+    return re.sub(r'^(?:clips_|reel_)?share_sheet_', '',player_id(n).casefold())
 
 
 def roll_label(text):
@@ -349,9 +382,11 @@ def checked_edit_cover(nodes,choices):
     x,y=center(button)
     for n,(l,t,r,b) in visible_boxes(nodes):
         if l<=x<r and t<=y<b:
-            info=' '.join([player_id(n).casefold(),*cover_words(n)])
+            if passive_layout(n,button): continue
+            info=' '.join([action_id(n),*cover_words(n)])
             check(not COVER_DANGEROUS.search(info) and n.get('enabled')!='false'
-                  and (n.get('clickable')!='true' or not cover_words(n) or n in choices),
+                  and (n.get('clickable')!='true' or n in choices
+                       or (not cover_words(n) and contains_control(n,button))),
                   'Capa | Outra ação sobre Editar capa. Toque cancelado.')
     return button
 
@@ -415,6 +450,7 @@ def roll_target(nodes,attempt):
     check(not titles or y>max(bounds(n)[3] for n in titles),
           'Capa | Posição do rolo da câmera incompatível com o título.')
     for n,(l,t,r,b) in boxes:
+        if passive_layout(n,target): continue
         if source=='rodapé':
             left,top,right,bottom=bounds(target)
             if left<=(l+r)/2<=right and top<=(t+b)/2<=bottom:
@@ -422,7 +458,7 @@ def roll_target(nodes,attempt):
                       'Capa | Botão do rodapé com informação incompatível. Nenhum toque.')
         if not (l<=x<r and t<=y<b): continue
         words=cover_words(n)
-        info=' '.join([player_id(n).casefold(),*words])
+        info=' '.join([action_id(n),*words])
         check(not COVER_DANGEROUS.search(info) and n.get('enabled')!='false',
               'Capa | Ação conflitante ou desativada no botão do rolo. Nenhum toque.')
         if source=='rodapé':
@@ -821,8 +857,9 @@ def top_confirmation(nodes,titles,step):
     x,y=center(done)
     for n,(l,t,r,b) in boxes:
         if not (l<=x<r and t<=y<b): continue
+        if passive_layout(n,done): continue
         words=cover_words(n)
-        check(n.get('enabled')!='false' and not BAD_TICK.search(player_id(n)) and
+        check(n.get('enabled')!='false' and not BAD_TICK.search(action_id(n)) and
               not (words-DONE_LABELS) and not editable(n) and
               (n.get('clickable')!='true' or n in candidates),
               step+' | Ação incompatível sobre o visto. Nenhum toque.')
@@ -888,7 +925,7 @@ DRAFT_LABELS={'salvar rascunho','save draft'}
 
 
 def reel_footer(nodes,*,cover_confirmed=False):
-    """Apenas verifica a tela e a posição dos dois botões fixos, sem tocar."""
+    """Reconheça o formulário. Os rótulos do rodapé não autorizam um toque."""
     visual_guard(nodes)
     # Após o visto do texto, a capa pode ficar acima da parte visível do formulário.
     scrolled=cover_confirmed and sum(bool(cover_find(nodes,labels)) for labels in (
@@ -899,11 +936,15 @@ def reel_footer(nodes,*,cover_confirmed=False):
           and (cover_find(nodes,EDIT_COVER) or scrolled)
           and not cover_find(nodes,RECENTS|CAMERA_ROLL|CROP_LABELS) and not next_buttons(nodes),
           'Novo reel não confirmado. Compartilhar bloqueado.')
-    button=unique(same_control(find(nodes,SHARE_LABELS)),'Compartilhar em Novo reel')
-    draft=unique(same_control(find(nodes,DRAFT_LABELS)),'Salvar rascunho em Novo reel')
+    boxes=visible_boxes(nodes)
+    def landmark(labels,name):
+        # Antes de preencher o formulário o próprio Instagram pode desabilitar a ação.
+        return unique(same_control([n for n,_ in boxes
+                                    if any(cover_word(s) in labels for s in label(n) if s)]),name)
+    button=landmark(SHARE_LABELS,'Compartilhar em Novo reel')
+    draft=landmark(DRAFT_LABELS,'Salvar rascunho em Novo reel')
     lx,ly=center(draft)
     x,y=center(button)
-    boxes=visible_boxes(nodes)
     w,h=max(r for _,(_,_,r,_) in boxes),max(b for _,(_,_,_,b) in boxes)
     if cover_confirmed:
         title=unique(same_control(cover_find(nodes,REEL_TITLES)),'título de Novo reel')
@@ -915,42 +956,113 @@ def reel_footer(nodes,*,cover_confirmed=False):
     check(w>=160 and h>w and lx<w*.48 and x>w*.53 and y>=h*.65 and abs(y-ly)<=h*.035
           and bounds(draft)[2]<=bounds(button)[0],
           'Posições de Compartilhar e Salvar rascunho divergentes.')
-    for n,(l,t,r,b) in boxes:
+    return button,draft
+
+
+def share_obstacle(nodes,button,draft):
+    """Diagnóstico local, também usado como bloqueio obrigatório antes de publicar."""
+    if button.get('enabled')!='true' or draft.get('enabled')!='true':
+        return 'botão desativado'
+    x,y=center(button)
+    grouped=False
+    for n,(l,t,r,b) in visible_boxes(nodes):
         if not (l<=x<r and t<=y<b): continue
-        texts={s.removesuffix(', botão').removesuffix(', button') for s in label(n) if s}
-        check(n.get('enabled')=='true' and not (texts-SHARE_LABELS)
-              and not re.search(r'draft|discard|delete|cancel',player_id(n),re.I),
-              'Controle incompatível sobre Compartilhar.')
-    return x,y
+        if n.get('enabled')!='true': return 'elemento desativado'
+        if passive_layout(n,button,draft):
+            grouped=grouped or contains_control(n,draft)
+            continue
+        words=cover_words(n)
+        if words-SHARE_LABELS: return 'outro rótulo no ponto de toque'
+        if (editable(n) or n.get('checkable')=='true' or
+                re.search(r'draft|discard|delete|cancel|remove|close|send|back_button',player_id(n),re.I)):
+            return 'ação incompatível'
+        if n is not button and (n.get('clickable')=='true' or n.get('long-clickable')=='true'
+                                or n.get('class','').endswith('Button')):
+            # O texto pode estar dentro do botão. Um irmão sobreposto não é seu pai.
+            if not (contains_control(n,button) and not contains_control(n,draft)
+                    and (words or re.search(r'(?:^|_)(?:share|publish|post)(?:_button)?$',player_id(n),re.I))):
+                return 'outro controle clicável'
+    if grouped: print('Rodapé | agrupador comum de Salvar rascunho e Compartilhar identificado.',flush=True)
+    return None
+
+
+def completed_reel(nodes,caption,*,cover_confirmed=False):
+    """Confira o texto inteiro no formulário certo, sem resolver um gesto."""
+    footer=reel_footer(nodes,cover_confirmed=cover_confirmed)
+    checked_caption(nodes,caption)
+    return footer
 
 
 def share_target(nodes,caption,*,cover_confirmed=False):
-    """Só retorna o alvo com o texto completo e o rodapé da própria tela Novo reel."""
-    point=reel_footer(nodes,cover_confirmed=cover_confirmed)
-    checked_caption(nodes,caption)
-    return point
+    """Somente na publicação, exija também que o ponto do gesto seja seguro."""
+    button,draft=completed_reel(nodes,caption,cover_confirmed=cover_confirmed)
+    reason=share_obstacle(nodes,button,draft)
+    if reason: raise RuntimeError('Compartilhar bloqueado. '+reason.capitalize()+'.')
+    return center(button)
 
 
 def blank_reel(nodes,caption):
     """O toque em Editar capa precede o teclado. Não sobrescreva rascunhos."""
-    reel_footer(nodes)
+    share,draft=reel_footer(nodes)
     field=unique(caption_fields(nodes,caption),'campo vazio da legenda')
     check_empty_caption(field)
-    check(bounds(field) and field.get('focused')!='true' and
+    check(bounds(field) and not COVER_DANGEROUS.search(action_id(field)) and field.get('focused')!='true' and
           not any(editable(n) and n.get('focused')=='true' for n in nodes),
           'Legenda | Entrada já ativa ou sem posição em Novo reel.')
     button=checked_edit_cover(nodes,cover_find(nodes,EDIT_COVER))
     _,top,_,bottom=bounds(field)
-    footer=min(bounds(n)[1] for n in find(nodes,SHARE_LABELS|DRAFT_LABELS) if bounds(n))
+    footer=min(bounds(share)[1],bounds(draft)[1])
     check(bounds(button)[3]<=top and bottom<=footer,
           'Capa | Campo de legenda fora da área entre capa e rodapé.')
     x,y=center(field)
     for n,(l,t,r,b) in visible_boxes(nodes):
-        if n is field or not (l<=x<r and t<=y<b): continue
-        check(not COVER_DANGEROUS.search(' '.join([player_id(n).casefold(),*cover_words(n)]))
-              and (n.get('clickable')!='true' or not cover_words(n) or caption_mark(n)),
+        if n is field or not (l<=x<r and t<=y<b) or passive_layout(n,field): continue
+        check(not COVER_DANGEROUS.search(' '.join([action_id(n),*cover_words(n)]))
+              and (n.get('clickable')!='true' or caption_mark(n)
+                   or (not cover_words(n) and contains_control(n,field))),
               'Legenda | Outro controle sobre o campo. Nenhum toque.')
     return field
+
+
+def layout_report(step,nodes):
+    """Em caso de bloqueio, resuma a leitura já feita. Nunca registre conteúdo livre."""
+    if step not in CREATION_READS and step!='conferência final de Novo reel': return
+    try:
+        visual_guard(nodes)
+        boxes=visible_boxes(nodes)
+        width=max((b[2] for _,b in boxes),default=0)
+        print('Mapa |',step,'| elementos',len(boxes),flush=True)
+        choices=[]
+        for n,(l,t,r,b) in boxes:
+            words=cover_words(n)
+            if words&SHARE_LABELS: role='Compartilhar'
+            elif words&DRAFT_LABELS: role='Rascunho'
+            elif words&EDIT_COVER: role='Capa'
+            elif caption_mark(n) or editable(n): role='Legenda'
+            elif any(roll_label(s) for s in words): role='Rolo'
+            elif words&RECENTS: role='Recentes'
+            elif words&DONE_LABELS or player_id(n) in DONE_IDS: role='Visto'
+            elif l>=width*.72 and t<width*.45 and n.get('clickable')=='true': role='Alto à direita'
+            else: continue
+            choices.append((role,n))
+        for role,target in choices[:10]:
+            x,y=center(target)
+            others=[]
+            for n,(l,t,r,b) in boxes:
+                if n is target or not (l<=x<r and t<=y<b): continue
+                if passive_layout(n,target): continue
+                kind='pai' if contains_control(n,target) else 'filho' if contains_control(target,n) else 'sobreposto'
+                if n.get('enabled')!='true': kind+=' desativado'
+                if n.get('clickable')=='true': kind+=' clicável'
+                if cover_words(n): kind+=' com rótulo'
+                if COVER_DANGEROUS.search(action_id(n)): kind+=' id de ação'
+                others.append(kind)
+            print('Mapa |',role,bounds(target),'| ativo',int(target.get('enabled')=='true'),
+                  '| clicável',int(target.get('clickable')=='true'),'| outros',len(others),
+                  ', '.join(others[:5]),flush=True)
+    except Exception:
+        # Nunca mascare o motivo original, nem imprima a exceção ou o XML.
+        print('Mapa | leitura indisponível.',flush=True)
 
 
 def visual_point(stage,reading,nodes,caption=None,confirm_advance=None):
@@ -1058,6 +1170,8 @@ class Instagram:
         self.vision=visao.Vision(phone)
         self.ready_caption=None
         self.cover_confirmed=False
+        self.preview_warning=False
+        self.last_form=None
     def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False,
                  *,guarded=False,windows=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
@@ -1107,6 +1221,13 @@ class Instagram:
         return nodes
 
     def screen(self,step='Instagram',allow_resolver=False,player=False,reveal=None,downloads=False):
+        self.last_form=None
+        nodes=self._read_screen(step,allow_resolver,player,reveal,downloads)
+        if step in CREATION_READS or step=='conferência final de Novo reel':
+            self.last_form=(step,nodes)
+        return nodes
+
+    def _read_screen(self,step,allow_resolver,player,reveal,downloads):
         can_recover=(step in CREATION_READS and os.getenv('MODO') in PLAYER_MODES
                      and os.getenv('VIA_DOWNLOADS')=='SIM' and os.getenv('VIA_PLAYER')=='SIM'
                      and not (allow_resolver or player or downloads) and reveal is None)
@@ -1197,7 +1318,7 @@ class Instagram:
                       'Capa | Editar capa não abriu. Continuamos em Novo reel.')
                 button=checked_edit_cover(nodes,cover_find(nodes,EDIT_COVER))
                 if before_text: blank_reel(nodes,caption)
-                else: share_target(nodes,caption)
+                else: completed_reel(nodes,caption)
                 check(bounds(button)==bounds(original) and not cover_find(nodes,CROP_LABELS|CAMERA_ROLL|RECENTS),
                       'Capa | A tela de Novo reel mudou. Nenhum novo toque.')
                 decision=(state,bounds(button))
@@ -1587,6 +1708,7 @@ class Instagram:
                     and find(active,REEL_TITLES) and find(active,EDIT_COVER)):
                 same=caption_fields(active,caption)
                 if len(same)==1 and bounds(same[0])==bounds(original) and label(same[0])==label(original):
+                    if cover_first(): blank_reel(active,caption)
                     check_empty_caption(same[0])
                     print('Legenda | campo ainda fechado. Reabrindo uma única vez.',flush=True)
                     self._focused_tap(center(same[0]))
@@ -1636,13 +1758,12 @@ class Instagram:
                   'Legenda | Não voltou a Novo reel. Nenhum novo toque.')
             print('Legenda | aguardando o rodapé sem repetir o visto.',flush=True)
             nodes=self.screen('retorno da legenda')
-        share_target(nodes,caption,cover_confirmed=self.cover_confirmed)
-        print('Legenda | texto completo confirmado em Novo reel.',flush=True)
         return nodes
 
     def prepare(self,uri,caption,cover_name=None):
         self.ready_caption=None
         self.cover_confirmed=False
+        self.preview_warning=False
         visao.validate_navigation()
         live=os.getenv('MODO')==REEL_MODE
         if live:
@@ -1662,10 +1783,24 @@ class Instagram:
         nodes,reel=self._open_video(uri,caption)
         if cover_name==FIRST_RECENT and cover_first():
             check(reel and TYPEABLE_CAPTION.fullmatch(caption),'Confira o formato Reel e a legenda.')
-            nodes=self._prepare_cover_first(nodes,caption)
-            button=self.button(caption,nodes)
-            if live: self.ready_caption=caption
-            return button
+            try:
+                nodes=self._prepare_cover_first(nodes,caption)
+                if live:
+                    share_target(nodes,caption,cover_confirmed=self.cover_confirmed)
+                    self.ready_caption=caption
+                else:
+                    footer=completed_reel(nodes,caption,cover_confirmed=self.cover_confirmed)
+                    # Apenas informe o impedimento. A prévia nunca prepara o gesto final.
+                    reason=share_obstacle(nodes,*footer)
+                    if reason:
+                        self.preview_warning=True
+                        print('Prévia | Compartilhar indisponível |',reason,flush=True)
+                        layout_report('retorno da legenda',nodes)
+            except RuntimeError:
+                if self.last_form: layout_report(*self.last_form)
+                raise
+            print('Legenda | texto completo confirmado em Novo reel.',flush=True)
+            return
         if visao.enabled() and not caption_fields(nodes,caption):
             check(find(nodes,REEL_TITLES) or (publish_screen(nodes) and find(nodes,EDIT_COVER)),
                   'Visão | Novo reel não confirmado. Avançar não será repetido.')
@@ -1732,8 +1867,12 @@ class Instagram:
               'Publicação sem prévia preparada nesta sessão.')
         self.ready_caption=None
         check(not cover_first() or self.cover_confirmed,'Capa sem confirmação nesta sessão.')
-        point=share_target(self.screen('conferência final de Novo reel'),caption,
-                           cover_confirmed=self.cover_confirmed)
+        nodes=self.screen('conferência final de Novo reel')
+        try:
+            point=share_target(nodes,caption,cover_confirmed=self.cover_confirmed)
+        except RuntimeError:
+            layout_report('conferência final de Novo reel',nodes)
+            raise
         before_share()
         self._focused_tap(point)
         print('Instagram | Compartilhar acionado uma vez. Conferindo no perfil.',flush=True)
