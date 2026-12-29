@@ -1,6 +1,8 @@
-# Meme Piloto 3.2.2 • Railway + PhoneGrid • 19h de Brasília
+# Meme Piloto 3.2.3 • Railway + PhoneGrid • 19h de Brasília
 
-**Prévia da V3.2.2** — Em `MODO=previa` com `REUSAR_MP4=AUTO`, o primeiro vídeo disponível no Drive determina o nome em Downloads. A prévia confere a soma completa antes de abrir o arquivo pelo título exato. Ela envia o MP4 somente se confirmar a ausência da cópia com esse nome, sem apagar cópias antigas. O nome fixo continua válido para conferir um arquivo específico. O modo AUTO não publica e não altera a fila.
+**Atualização da V3.2.2 para a V3.2.3** — Aplique `MODO=pausa` e `AUTORIZAR=NAO`, atualize `main.py` e `instagram.py` e siga [PREVIA-PHONEGRID.txt](PREVIA-PHONEGRID.txt). A prévia confere a tela de Editar capa, reconhece variações de texto e verifica a abertura de Recentes. Sem rótulo, exige um único botão largo no rodapé, título de Editar capa e opção de recorte, além de duas leituras estáveis. Essa última alternativa só vale na prévia. A seleção da primeira foto é por posição. O programa não compara a imagem com uma foto de referência. A validação desta edição usou telas simuladas.
+
+**Prévia com AUTO** — Em `MODO=previa` com `REUSAR_MP4=AUTO`, o primeiro vídeo disponível no Drive determina o nome em Downloads. A prévia confere a soma completa antes de abrir o arquivo pelo título exato. Ela envia o MP4 somente se confirmar a ausência da cópia com esse nome, sem apagar cópias antigas. O nome fixo continua válido para conferir um arquivo específico. O modo AUTO não publica e não altera a fila.
 
 **Para retomar a V3.1 ou V3.2.1 no PhoneGrid**, use [PREVIA-PHONEGRID.txt](PREVIA-PHONEGRID.txt). A leitura detalhada de Downloads e dos controles de legenda funciona com a IA desligada. O projeto não testa o IP de saída do dispositivo.
 

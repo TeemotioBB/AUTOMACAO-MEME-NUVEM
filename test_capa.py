@@ -2,6 +2,7 @@
 import contextlib
 import io
 import os
+import re
 import sqlite3
 import unittest
 from unittest.mock import Mock, patch
@@ -66,6 +67,9 @@ class CoverPreviewTests(unittest.TestCase):
         if cmd.startswith('cmd package query-activities'): return TARGET
         if cmd.startswith('am start ') and DOC in cmd: return 'Starting: Intent'
         if cmd.startswith('monkey '): return ''
+        if 'echo MPVISOK' in cmd:
+            self.actions.append(re.search(r'input tap \d+ \d+',cmd)[0])
+            return 'MPVISOK'
         if 'echo MPCAPTYPED' in cmd:
             self.actions.append(cmd.split('; ')[-1].split(' &&')[0])
             return 'MPCAPTYPED'

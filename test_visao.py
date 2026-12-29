@@ -213,8 +213,10 @@ class VisionIntegrationTests(unittest.TestCase):
 
     def test_three_distinct_visual_steps_with_cover(self):
         other=summary().replace(b'Editar capa',b'Alterar capa')
-        album=COVER.replace(ROLL.encode(),ROLL.replace('Adicionar do rolo da câmera','Escolher da galeria').encode())
-        self.screens.extend([dl.LIST,SHORTCUT,UNKNOWN,UNKNOWN,other,other,album,album,PICKER,COVER,summary()])
+        # Botão estreito sem texto e sem ID. O rótulo 'Escolher da galeria' já é local.
+        small=node('',bounds='[95,660][225,694]').replace('enabled="true"','enabled="true" clickable="true"')
+        album=COVER.replace(ROLL.encode(),small.encode())
+        self.screens.extend([dl.LIST,SHORTCUT,UNKNOWN,UNKNOWN,other,other,album,album,album,PICKER,COVER,summary()])
         self.model.side_effect=[result(),result('novo_reel','capa',447,393),
                                 result('editar_capa','rolo',497,915)]
         self.preview()

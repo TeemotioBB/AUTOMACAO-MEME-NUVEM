@@ -1,5 +1,5 @@
 """Adaptador experimental para a interface Android em português ou inglês."""
-import base64, gzip, io, os, re, secrets, time, zlib
+import base64, gzip, io, os, re, secrets, time, unicodedata, zlib
 import xml.etree.ElementTree as ET
 import visao
 from services import (check, is_video_document, ScreenAdvisor, DOCUMENT_BASE, REEL_MODE,
@@ -282,10 +282,152 @@ def player_center(nodes,shell):
     print('Player | centro identificado via',method,flush=True)
     return x,y
 
+# Estas normalizações valem só para a capa. Nunca altere a legenda nem o nome do MP4.
+CROP_LABELS={'cortar imagem do perfil','cortar foto do perfil','cortar para o perfil',
+             'crop profile picture','crop profile image','crop for profile'}
+COVER_DANGEROUS=re.compile(
+    r'compartilhar|publicar|rascunho|descartar|excluir|enviar|permitir|comprar|cancelar|'
+    r'\b(?:share|publish|post|send|delete|discard|allow|buy|save draft|cancel)\b|'
+    r'(?:^|_)(?:share|publish|post|send|delete|discard|draft|cancel|save|confirm|done)(?:_|$)')
+
+
+def cover_word(value):
+    text=unicodedata.normalize('NFKD',value.casefold().replace('\u200b',' '))
+    text=''.join(ch for ch in text if unicodedata.category(ch) not in ('Mn','Cf'))
+    text=' '.join(text.split()).strip(' .…:,+→›')
+    text=re.sub(r'^(?:botao|button)[:, ]+','',text)
+    text=re.sub(r'[,. :]+(?:toque duas vezes para ativar|double tap to activate)$','',text)
+    text=re.sub(r'[,. :]+(?:botao|button)$','',text)
+    return text.strip(' .…:,+→›')
+
+
+def cover_words(n):
+    return {s for value in (*label(n),n.get('hint','')) if (s:=cover_word(value))}
+
+
+def cover_find(nodes,labels):
+    wanted={cover_word(v) for v in labels}
+    return [n for n,_ in visible_boxes(nodes) if n.get('enabled')=='true' and cover_words(n)&wanted]
+
+
+def roll_label(text):
+    return bool(re.fullmatch(
+        r'(?:adicionar|selecionar|escolher|importar)(?: (?:uma )?(?:foto|imagem|capa))? '
+        r'(?:(?:a partir )?(?:do|no) rolo d[ae] camera|(?:a partir )?da galeria|da biblioteca de fotos)'
+        r'|(?:add|choose|select|import)(?: (?:a )?(?:photo|image|cover))? from (?:the )?'
+        r'(?:camera roll|gallery|photo library)',text))
+
+
+def cover_state(nodes):
+    visual_guard(nodes)
+    check(not feed_visible(nodes) and not next_buttons(nodes),
+          'Capa | O Instagram saiu da edição da capa. Nenhum toque.')
+    if (publish_screen(nodes) or cover_find(nodes,REEL_TITLES|SHARE_LABELS|DRAFT_LABELS|{'publicar','post'})
+            or any(editable(n) for n in nodes)):
+        return 'novo reel'
+    if cover_find(nodes,RECENTS):
+        check(not cover_find(nodes,EDIT_COVER|CROP_LABELS),'Capa | Editar capa e Recentes sobrepostos.')
+        return 'recentes'
+    if cover_find(nodes,EDIT_COVER|CROP_LABELS): return 'editar capa'
+    if any(player_id(n) in ('gallery_grid','gallery_item','camera_roll_item') for n in nodes):
+        return 'outro álbum'
+    return 'indefinida'
+
+
+def checked_edit_cover(nodes,choices):
+    button=unique(same_control(choices),'editar capa em Novo reel')
+    x,y=center(button)
+    for n,(l,t,r,b) in visible_boxes(nodes):
+        if l<=x<r and t<=y<b:
+            info=' '.join([player_id(n).casefold(),*cover_words(n)])
+            check(not COVER_DANGEROUS.search(info) and n.get('enabled')!='false'
+                  and (n.get('clickable')!='true' or not cover_words(n) or n in choices),
+                  'Capa | Outra ação sobre Editar capa. Toque cancelado.')
+    return button
+
+
+def roll_target(nodes,attempt):
+    """Identifique o controle em Editar capa. Não toque usando coordenadas do print."""
+    state=cover_state(nodes)
+    boxes=visible_boxes(nodes)
+    titles=same_control(cover_find(nodes,EDIT_COVER))
+    crops=cover_find(nodes,CROP_LABELS)
+    w=max((r for _,(_,_,r,_) in boxes),default=0)
+    h=max((b for _,(_,_,_,b) in boxes),default=0)
+    labelled=[]
+    ids=[]
+    footer=[]
+    blocked=[]
+    for n,(l,t,r,b) in boxes:
+        words=cover_words(n)
+        rid=player_id(n).casefold()
+        cx,cy=center(n)
+        low=w>=160 and h>w and cy>=.69*h and .22*w<=cx<=.78*w and b-t<=.16*h
+        wide=low and l<=.16*w and r>=.84*w and .055*w<=b-t<=.22*w
+        named=any(roll_label(s) for s in words)
+        by_id=bool(re.search(r'(?:^|_)(?:(?:add|choose|select|pick|open)(?:_photo)?_(?:from_)?'
+                             r'(?:camera_roll|gallery)|(?:camera_roll|gallery)_(?:picker_)?button)(?:_button)?$',rid))
+        # O texto do botão às vezes está separado em dois filhos acessíveis.
+        if not named and wide and n.get('clickable')=='true' and not words:
+            pieces=[cover_word(child.get('text') or child.get('content-desc',''))
+                    for child in n.iter('node') if child is not n and child.get('visible-to-user')!='false']
+            named=roll_label(' '.join(s for s in pieces if s))
+        if n.get('enabled')!='true':
+            if named or by_id: blocked.append(n)
+            continue
+        if named: labelled.append(n)
+        elif low and by_id and (not words or words<={'galeria','gallery','rolo da camera','camera roll'}):
+            ids.append(n)
+        elif wide and n.get('clickable')=='true' and not words:
+            footer.append(n)
+    recognized=same_control(labelled+ids)
+    footer=same_control(footer)
+    print(f'Capa | leitura {attempt} | tela {state} | elementos {len(boxes)} | título {len(titles)}'
+          f' | recorte {len(crops)} | rolo {len(recognized)} | rodapé sem texto {len(footer)}'
+          f' | desativados {len(blocked)}',flush=True)
+    if state!='editar capa': return state,None,None
+    if blocked: return state,None,'desativado'
+    check(len(recognized)<=1,'Capa | Mais de um destino para o rolo da câmera. Nenhum toque.')
+    source=None
+    if recognized:
+        target=recognized[0]
+        source='rótulo' if target in labelled else 'identificador'
+    elif len(footer)==1 and len(titles)==1 and crops and os.getenv('MODO')=='previa':
+        # Só na prévia, com dois marcadores do print e uma segunda leitura estável.
+        if center(titles[0])[1]>.22*h or not any(
+                bounds(titles[0])[3]<center(n)[1]<.55*h for n in crops):
+            return state,None,None
+        target=footer[0]
+        source='rodapé'
+    else:
+        return state,None,None
+    x,y=center(target)
+    check(not titles or y>max(bounds(n)[3] for n in titles),
+          'Capa | Posição do rolo da câmera incompatível com o título.')
+    for n,(l,t,r,b) in boxes:
+        if source=='rodapé':
+            left,top,right,bottom=bounds(target)
+            if left<=(l+r)/2<=right and top<=(t+b)/2<=bottom:
+                check(not cover_words(n) and not COVER_DANGEROUS.search(player_id(n).casefold()),
+                      'Capa | Botão do rodapé com informação incompatível. Nenhum toque.')
+        if not (l<=x<r and t<=y<b): continue
+        words=cover_words(n)
+        info=' '.join([player_id(n).casefold(),*words])
+        check(not COVER_DANGEROUS.search(info) and n.get('enabled')!='false',
+              'Capa | Ação conflitante ou desativada no botão do rolo. Nenhum toque.')
+        if source=='rodapé':
+            check(not words and not re.search(r'crop|trim|upload|remove|close|permission|next|delete|share',info)
+                  and (n.get('clickable')!='true' or bounds(n)==bounds(target)),
+                  'Capa | O botão sem texto tem outro controle sobre ele. Nenhum toque.')
+        elif n is not target and n.get('clickable')=='true' and words and n not in labelled+ids:
+            raise RuntimeError('Capa | Outro controle sobre o rolo da câmera. Nenhum toque.')
+    return state,target,source
+
+
 def first_recent_photo(nodes):
     # Exija a célula superior esquerda abaixo do título. Se ela estiver
     # ausente ou for uma câmera/vídeo, não avance para outra posição.
-    header=unique(find(nodes,RECENTS),'álbum Recentes')
+    header=unique(same_control(cover_find(nodes,RECENTS)),'álbum Recentes')
     title=bounds(header)
     check(title and header.get('visible-to-user')!='false','Posição de Recentes indisponível')
     boxes=visible_boxes(nodes)
@@ -316,18 +458,16 @@ def first_recent_photo(nodes):
     return candidates[box]
 
 def cover_done(nodes):
-    check(not find(nodes,['compartilhar','share','salvar rascunho','save draft']),
-          'A tela atual não é a confirmação da capa')
-    check(find(nodes,EDIT_COVER|CAMERA_ROLL|{'cortar imagem do perfil','crop profile picture'}),
-          'Editor da capa não identificado. Confira a seleção.')
-    done=find(nodes,['concluir','concluído','concluido','pronto','done','ok','confirmar',
-                     'confirm','salvar','save','✓','✔'],
-              ['action_bar_button_done','done_button','confirm_button','save_button'])
+    check(cover_state(nodes)=='editar capa','A tela atual não é a confirmação da capa')
+    done=cover_find(nodes,{'concluir','concluído','pronto','done','ok','confirmar',
+                           'confirm','salvar','save','✓','✔'})
+    done.extend(n for n in find(nodes,[],['action_bar_button_done','done_button','confirm_button','save_button'])
+                if n not in done)
     if not done and os.getenv('MODO') in PLAYER_MODES:
         # Em algumas versões o visto não tem texto. Só aceite o controle
         # clicável à direita do título dentro da própria barra de Editar capa.
-        title=bounds(unique(same_control(find(nodes,EDIT_COVER)),'título de Editar capa'))
-        check(title and find(nodes,CAMERA_ROLL|{'cortar imagem do perfil','crop profile picture'}),
+        title=bounds(unique(same_control(cover_find(nodes,EDIT_COVER)),'título de Editar capa'))
+        check(title and (cover_find(nodes,CROP_LABELS) or any(roll_label(s) for n in nodes for s in cover_words(n))),
               'Confirmação de capa sem contexto suficiente')
         boxes=visible_boxes(nodes)
         width=max(b[2] for _,b in boxes)
@@ -810,24 +950,87 @@ class Instagram:
         title=unique(find(nodes,[],['action_bar_title','action_bar_title_text','profile_header_username','action_bar_title_username']),'usuário')
         check(self.user in label(title) or '@'+self.user in label(title),'Conta divergente')
         return nodes
+
+    def _cover_tap(self,node):
+        if os.getenv('VIA_DOWNLOADS')=='SIM' or os.getenv('MODO')==REEL_MODE:
+            self._focused_tap(center(node))
+        else:
+            self.tap(node)
+
+    def _open_roll(self,nodes,caption):
+        visual_guard(nodes)
+        choices=cover_find(nodes,EDIT_COVER)
+        original=None
+        if not choices and visao.enabled():
+            self._visual_tap('capa',nodes,caption)
+        else:
+            original=checked_edit_cover(nodes,choices)
+            self._cover_tap(original)
+        print('Capa | Editar capa acionado. Conferindo a tela.',flush=True)
+        previous=None
+        retried=False
+        for attempt in range(1,5):
+            nodes=self.screen('editar capa')
+            state,target,source=roll_target(nodes,attempt)
+            if state=='recentes':
+                print('Capa | Recentes já aberto. Sem novo toque no rolo.',flush=True)
+                return nodes
+            if target is not None and source!='rodapé':
+                self._cover_tap(target)
+                print('Capa | Rolo da câmera acionado por',source,flush=True)
+                break
+            if target is not None:
+                decision=(state,bounds(target))
+                if previous==decision:
+                    self._cover_tap(target)
+                    print('Capa | Botão único no rodapé confirmado em duas leituras.',flush=True)
+                    break
+            elif state=='novo reel':
+                # Um primeiro toque pode só fechar o teclado. Nunca tente outra
+                # vez na tela de publicação sem reconfirmar os mesmos controles.
+                check(not retried and original is not None and caption and os.getenv('MODO')=='previa',
+                      'Capa | Editar capa não abriu. Continuamos em Novo reel.')
+                button=checked_edit_cover(nodes,cover_find(nodes,EDIT_COVER))
+                share_target(nodes,caption)
+                check(bounds(button)==bounds(original) and not cover_find(nodes,CROP_LABELS|CAMERA_ROLL|RECENTS),
+                      'Capa | A tela de Novo reel mudou. Nenhum novo toque.')
+                decision=(state,bounds(button))
+                if previous==decision and attempt<=2:
+                    self._cover_tap(button)
+                    print('Capa | Novo reel permaneceu igual. Editar capa acionado uma segunda vez.',flush=True)
+                    retried=True
+                    previous=None
+                    continue
+            else:
+                decision=(state,None)
+            if attempt >= (4 if retried else 2):
+                if state=='editar capa' and source is None and visao.enabled():
+                    self._visual_tap('rolo',nodes,caption)
+                    break
+                raise RuntimeError('Capa | Rolo da câmera sem confirmação. Última tela '+state+'. Nenhuma foto escolhida.')
+            previous=decision
+            print('Capa | Aguardando a tela estabilizar. Nova leitura sem tocar.',flush=True)
+        else:
+            raise RuntimeError('Capa | Limite de leituras. Nenhuma foto escolhida.')
+        nodes=self.screen('rolo da câmera')
+        if os.getenv('CAPA')==FIRST_RECENT and cover_state(nodes) in ('editar capa','indefinida'):
+            print('Capa | Aguardando Recentes sem repetir o toque no rolo.',flush=True)
+            nodes=self.screen('abertura de Recentes')
+        return nodes
+
     def cover(self,nodes,name,caption=None):
-        def choose(screen,words,step,stage):
-            if live or visao.enabled(): visual_guard(screen)
-            choices=same_control(find(screen,words))
-            if not choices and visao.enabled(): self._visual_tap(stage,screen,caption)
-            else: self.tap(unique(choices,step))
-            return self.screen(step)
         live=os.getenv('MODO')==REEL_MODE
-        nodes=choose(nodes,EDIT_COVER,'editar capa','capa')
-        nodes=choose(nodes,CAMERA_ROLL,'rolo da câmera','rolo')
-        if live or visao.enabled(): visual_guard(nodes)
+        nodes=self._open_roll(nodes,caption)
+        visual_guard(nodes)
         if name==FIRST_RECENT:
             check(os.getenv('MODO') in PLAYER_MODES,'Primeira foto exige o fluxo autorizado')
+            check(cover_state(nodes)=='recentes','Capa | Álbum Recentes não confirmado. Nenhuma foto escolhida.')
+            print('Capa | Recentes confirmado. Conferindo a primeira foto.',flush=True)
             try: first=first_recent_photo(nodes)
             except RuntimeError as exc:
                 if not visao.enabled() or not str(exc).startswith('Primeira miniatura de Recentes não identificada'): raise
                 self._visual_tap('primeira',nodes)
-            else: self.tap(first)
+            else: self._cover_tap(first)
             print('Capa | primeira miniatura de Recentes selecionada.',flush=True)
         else:
             targets=[n for n in nodes if any(name in t for t in label(n))]
@@ -837,22 +1040,22 @@ class Instagram:
         if find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER):
             check(not live,'O Instagram voltou sem mostrar o visto da capa. Nenhuma publicação.')
             return nodes
-        check(not find(nodes,RECENTS),'Recentes continua aberto. Seleção da capa não confirmada.')
+        check(not cover_find(nodes,RECENTS),'Recentes continua aberto. Seleção da capa não confirmada.')
         try: done=cover_done(nodes)
         except RuntimeError as exc:
             if not visao.enabled() or 'confirmação de capa (alvos encontrados 0)' not in str(exc): raise
             self._visual_tap('concluir',nodes)
         else:
             if live:
-                header=unique(same_control(find(nodes,EDIT_COVER)),'título de Editar capa')
+                header=unique(same_control(cover_find(nodes,EDIT_COVER)),'título de Editar capa')
                 x,y=center(done)
                 left,top,right,bottom=bounds(header) or (0,0,0,0)
                 width=max(box[2] for _,box in visible_boxes(nodes))
                 check(x>=width*.75 and x>right and top<=y<=bottom,'Visto da capa fora da barra superior.')
-            self.tap(done)
+            self._cover_tap(done)
         print('Capa | visto acionado uma vez. Conferindo o retorno a Novo reel.',flush=True)
         nodes=self.screen('retorno da capa')
-        if not find(nodes,REEL_TITLES) and find(nodes,CAMERA_ROLL):
+        if not find(nodes,REEL_TITLES) and cover_state(nodes)=='editar capa':
             nodes=self.screen('retorno da capa')
         visual_guard(nodes)
         check(find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER),'Não retornou a Novo reel após a capa')

@@ -1,24 +1,19 @@
-MEME PILOTO 3.2.2 — AVANÇAR, LEGENDA, CAPA E COMPARTILHAR
+MEME PILOTO 3.2.3 — AVANÇAR, LEGENDA, CAPA E COMPARTILHAR
 
 Para a prévia local sem IA, siga PREVIA-PHONEGRID.txt.
 A opção de visão fica desligada no exemplo abaixo.
 
-1. Atualização a partir da V3.1 ou V3.2.1
+1. Atualização
 
 Use MODO=pausa e AUTORIZAR=NAO. Preserve /data e as credenciais privadas.
-Copie os arquivos do ZIP para a raiz do projeto Android. Os únicos arquivos
-de execução alterados nesta versão são main.py, services.py e instagram.py.
-O código verifica a janela e o foco ou os sinais do teclado na etapa da
-legenda. Ele relê o valor antes de abrir a capa e interrompe em caso de
-incerteza. O teste no telefone ainda pode falhar e consumir saldo.
+Extraia o ZIP na raiz do projeto. Para atualizar a V3.2.2, os arquivos de
+execução alterados são main.py e instagram.py. Para versões anteriores,
+prefira o pacote completo. Mantenha o Dockerfile corrigido na raiz.
 
-Se ainda usa a V3.0, use o pacote completo.
-
-No Railway, use MODO=pausa enquanto atualiza. Extraia o ZIP na raiz do
-projeto e envie os arquivos ao mesmo repositório. Os quatro arquivos de
-execução alterados são main.py, instagram.py, services.py e visao.py.
-Mantenha o Dockerfile corrigido, o volume /data e os demais segredos.
-Não precisa repetir teste_visao. AUTO pode enviar uma nova cópia.
+A V3.2.3 identifica a tela depois do toque em Editar capa e reconhece
+variações do rótulo do rolo da câmera. Se a tela estiver carregando, faz
+outra leitura. Confira os diagnósticos “Capa | leitura” no log. A prévia
+usa saldo do PhoneGrid e pode falhar se o app mudar de tela.
 
 2. Prévia sem postagem
 
@@ -31,7 +26,7 @@ Em Variables, mantenha o restante da configuração e altere os valores
 necessários. Substitua a frase de exemplo pela sua legenda antes de executar.
 
 MODO=previa
-TESTE_ID=previa-v322-01
+TESTE_ID=previa-v323-01
 AUTORIZAR=NAO
 LEGENDA_REEL="Quem faria isso? #memes"
 CAPA=PRIMEIRA
@@ -55,7 +50,7 @@ usar a descrição do Drive, remova LEGENDA_REEL. A configuração HASHTAGS e
 uma referência pública como M1234567890 são acrescentadas. O limite total é
 300 caracteres. Use letras sem acentos, números, espaços e ._#!?,- nesta rota.
 
-A V3.2.2 procura Avançar no canto inferior direito. O texto e o botão podem
+A V3.2.3 procura Avançar no canto inferior direito. O texto e o botão podem
 ocupar a mesma posição no Android. O robô não toca em Editar vídeo.
 Em Novo reel, confere a legenda, toca em Editar capa, Adicionar do rolo da
 câmera, escolhe a primeira foto e procura o visto no alto à direita.
@@ -78,7 +73,7 @@ Substitua o exemplo de REUSAR_MP4 pelo nome exato mostrado na linha
 Nunca use AUTO no modo de publicação.
 
 MODO=publicar_reel
-TESTE_ID=reel-v322-01
+TESTE_ID=reel-v323-01
 REUSAR_MP4=SUBSTITUA_PELO_NOME_VERIFICADO
 AUTORIZAR="PUBLICAR @seuusuario"
 

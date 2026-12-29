@@ -1,11 +1,12 @@
-PHONEGRID 3.2.2 • PRÉVIA DO PRIMEIRO MP4 DA FILA SEM PUBLICAR
+PHONEGRID 3.2.3 • PRÉVIA DO PRIMEIRO MP4 DA FILA SEM PUBLICAR
 
 1. No Railway, deixe MODO=pausa e AUTORIZAR=NAO enquanto atualiza.
    Preserve o volume /data e as variáveis privadas. Se alguma chave já
    foi compartilhada, substitua-a antes de continuar.
 
 2. Extraia o ZIP completo e mantenha o Dockerfile e railway.toml na raiz.
-   Quem usa a V3.2.1 pode atualizar só main.py, services.py e instagram.py.
+   Quem já usa a V3.2.2 precisa atualizar apenas main.py e instagram.py.
+   Se estiver na V3.2.1, atualize também services.py.
    Não misture arquivos do projeto da Meta. Aguarde a implantação em pausa.
 
 3. Confira se quer testar o primeiro MP4 disponível da pasta do Drive.
@@ -19,7 +20,7 @@ PHONEGRID 3.2.2 • PRÉVIA DO PRIMEIRO MP4 DA FILA SEM PUBLICAR
    e recursos do Railway. Não há chamada à OpenAI com estas opções.
 
 MODO=previa
-TESTE_ID=previa-v322-01
+TESTE_ID=previa-v323-01
 REUSAR_MP4=AUTO
 AUTORIZAR=NAO
 LIMPAR=NAO
@@ -32,9 +33,29 @@ DOCUMENTOS_DIRETO=SIM
 
 5. Se o serviço agendado não iniciar com a implantação, execute uma vez.
    O volume guarda o TESTE_ID para evitar repetições. Procure no log
-   “V3.2.2”, “AUTO | MP4 verificado em Downloads”, “Prévia validada”
+   “V3.2.3”, “AUTO | MP4 verificado em Downloads”, “Prévia validada”
    e “Desligamento confirmado”. Depois volte a MODO=pausa. Se não houver
    confirmação de desligamento, confira o aparelho no PhoneGrid.
+
+CAPA NA V3.2.3
+
+Com a V3.2.2 já configurada, mantenha REUSAR_MP4=AUTO. Depois de subir os
+arquivos em pausa, volte a MODO=previa e use o novo TESTE_ID acima.
+Se o primeiro vídeo da fila e sua cópia ainda forem os mesmos, o aparelho
+deve exibir “Cópia da fila conferida. Sem novo envio.”.
+
+Depois de conferir a legenda, o programa procura o botão do rolo da câmera
+pelo rótulo ou identificador do Android. Se o botão estiver sem texto, a
+prévia só admite o controle largo no rodapé quando o título e a opção de
+recorte estiverem presentes e o controle permanecer na mesma posição em
+duas leituras. Se Novo reel continuar na tela, o programa pode tentar
+Editar capa uma segunda vez após conferir a legenda e o botão de novo.
+
+O programa procura a primeira foto no alto à esquerda de Recentes pela
+posição. Confira a ordem das fotos antes de executar. Se o álbum estiver
+incorreto, ou o primeiro item indicar câmera ou vídeo, a seleção para.
+Se a prévia falhar, guarde as linhas desde “Capa |” até o desligamento.
+Não cole variáveis, chaves ou tokens. O teste não precisa de novas imagens.
 
 O QUE MUDA COM AUTO
 

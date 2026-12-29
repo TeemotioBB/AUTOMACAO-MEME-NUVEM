@@ -153,7 +153,9 @@ class Tests(unittest.TestCase):
             self.assertIn('addParents=y',a.call_args.args[0])
     def test_no_cover_guess(self):
         app=Instagram(self.p,'teste')
-        n=lambda t: ET.Element('node',{'enabled':'true','text':t,'bounds':'[1,2][5,8]'})
-        app.screen=Mock(side_effect=[[n('Add from gallery')],[n('other.png')]])
+        n=lambda t,b='[1,2][5,8]': ET.Element('node',{'enabled':'true','text':t,'bounds':b,
+                                                    'package':'com.instagram.android'})
+        app.screen=Mock(side_effect=[[n('Edit cover'),n('Add from gallery','[10,660][310,694]')],
+                                     [n('other.png')]])
         with self.assertRaises(RuntimeError): app.cover([n('Edit cover')],'target.png')
         self.assertEqual(self.p.shell.call_count,2)
