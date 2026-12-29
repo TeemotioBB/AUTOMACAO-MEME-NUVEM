@@ -832,7 +832,59 @@ def caption_command(caption,proof):
 DONE_LABELS={'concluir','concluido','pronto','done','ok','confirmar','confirm','salvar','save','✓','✔'}
 DONE_IDS={'action_bar_button_done','done_button','confirm_button','save_button'}
 BAD_TICK=re.compile(r'compartilhar|publicar|enviar|rascunho|excluir|cancelar|fechar|descartar|'
-                    r'share|send|delete|discard|draft|close|cancel|publish|post_button|more_options|menu_button',re.I)
+                    r'share|send|delete|discard|draft|close|cancel|publish|post_button|more_options|menu_button|'
+                    r'(?:^|_)(?:back|up|exit|remove|dismiss|overflow|next|post)(?:_|$)',re.I)
+
+
+def check_tick_point(boxes,header,done,candidates,step):
+    """Diferencie a barra que contém o visto de uma segunda ação sobre o ícone."""
+    x,y=center(done)
+    # O Android pode listar um botão e, dentro dele, um rótulo menor.
+    # same_control só confirma a geometria. Duas ações irmãs continuam ambíguas.
+    for item in candidates:
+        check(item is done or contains_control(item,done) or contains_control(done,item),
+              step+' | Confirmações independentes no mesmo ponto. Nenhum toque.')
+    direct=any(item.get('clickable')=='true' and (item is done or contains_control(item,done))
+               and (cover_words(item)&DONE_LABELS or player_id(item) in DONE_IDS)
+               for item in candidates)
+    toolbar=False
+    for n,(l,t,r,b) in boxes:
+        if not (l<=x<r and t<=y<b): continue
+        words=cover_words(n)
+        parent=contains_control(n,done)
+        reason=None
+        if n.get('enabled')!='true':
+            reason='elemento desativado'
+        elif (editable(n) or n.get('checkable')=='true' or
+              (n.get('clickable')=='true' and n.get('scrollable')=='true')):
+            reason='controle de outra finalidade'
+        elif BAD_TICK.search(action_id(n)):
+            reason='identificador de outra ação'
+        elif words-DONE_LABELS:
+            reason='rótulo de outra ação'
+        elif n is done:
+            continue
+        elif n.get('clickable')=='true':
+            # Um rótulo pode ser filho do botão pequeno que também foi reconhecido.
+            if n in candidates and parent: continue
+            # A barra pode receber toques no fundo. Só aceite a exceção se o
+            # visto for ele próprio clicável, identificado e filho da mesma
+            # barra que contém o título. Sobreposição geométrica não basta.
+            if (direct and parent and not words and contains_control(n,header)
+                    and not n.get('class','').endswith('Button')
+                    and not re.search(r'(?:^|_)(?:button|btn)(?:_|$)',action_id(n))):
+                toolbar=True
+                continue
+            reason='outro controle clicável'
+        elif (n.get('class','').endswith('Button') or words) and not (
+                parent or contains_control(done,n)):
+            reason='outro botão ou rótulo'
+        if reason:
+            relation='alvo' if n is done else 'pai' if parent else 'filho' if contains_control(done,n) else 'sobreposto'
+            print(step,'| visto bloqueado |',reason,'|',relation,(l,t,r,b),flush=True)
+            raise RuntimeError(step+' | Ação incompatível sobre o visto. Nenhum toque.')
+    if toolbar:
+        print(step,'| título e visto na mesma barra clicável. Visto identificado.',flush=True)
 
 
 def top_confirmation(nodes,titles,step):
@@ -852,17 +904,10 @@ def top_confirmation(nodes,titles,step):
         if n.get('enabled')!='true': continue
         if words&DONE_LABELS or rid in DONE_IDS or (not words and n.get('clickable')=='true'):
             candidates.append(n)
-    print(step,'| controles de confirmação no alto à direita',len(same_control(candidates)),flush=True)
-    done=unique(same_control(candidates),'confirmação de '+step)
-    x,y=center(done)
-    for n,(l,t,r,b) in boxes:
-        if not (l<=x<r and t<=y<b): continue
-        if passive_layout(n,done): continue
-        words=cover_words(n)
-        check(n.get('enabled')!='false' and not BAD_TICK.search(action_id(n)) and
-              not (words-DONE_LABELS) and not editable(n) and
-              (n.get('clickable')!='true' or n in candidates),
-              step+' | Ação incompatível sobre o visto. Nenhum toque.')
+    distinct=same_control(candidates)
+    print(step,'| controles de confirmação no alto à direita',len(distinct),flush=True)
+    done=unique(distinct,'confirmação de '+step)
+    check_tick_point(boxes,header,done,candidates,step)
     return done
 
 
