@@ -19,9 +19,15 @@ MODEL='gpt-6-luna'
 ENDPOINT='https://api.openai.com/v1/responses'
 MAX_PNG=12*1024*1024
 MAX_OUTPUT=96
+# O relatório completo pode trazer o foco antigo de um aplicativo travado
+# (LAST ANR). Consulte os monitores atuais e exija uma única janela.
+WINDOW_FOCUS=(
+    "dumpsys window displays 2>/dev/null | grep -E '^[[:space:]]*mCurrentFocus=' || "
+    "dumpsys window 2>/dev/null | grep -E '^[[:space:]]*mCurrentFocus=|^WINDOW MANAGER LAST ANR' "
+    "| sed 's/^WINDOW MANAGER LAST ANR.*/mCurrentFocus=null/'")
 # A janela deve pertencer ao Instagram em ambos os lados da captura e no toque.
 FOCUS=(
-    "f=$(dumpsys window 2>/dev/null | grep -E '^[[:space:]]*mCurrentFocus='); "
+    f"f=$({WINDOW_FOCUS}); "
     'test "$(echo "$f" | grep -c mCurrentFocus=)" = 1 && '
     r"""echo "$f" | grep -Eq '[[:space:]]com\.instagram\.android/[^[:space:]}]+' && """
     r"""! echo "$f" | grep -Eiq 'login|password|accountswitch|directinbox|directthread|challenge|twofactor'""")

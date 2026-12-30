@@ -346,6 +346,23 @@ class VisualPointTests(unittest.TestCase):
 
 
 class CaptureTests(unittest.TestCase):
+    def test_current_focus_excludes_history_and_rejects_ambiguous_displays(self):
+        app='  mCurrentFocus=Window{123 u0 com.instagram.android/.ClipsActivity}'
+        old='  mCurrentFocus=Window{456 u0 other/.Old}'
+        history='WINDOW MANAGER LAST ANR (dumpsys window lastanr)\n'+old+'\n'+app
+        script=r'''
+        dumpsys() {
+            if test "$2" = displays; then printf '%s\n' "$CURRENT"
+            else printf '%s\n' "$FULL"; fi
+        }
+        '''+visao.FOCUS
+        for current,full,valid in [(app,history,True),(old,app,False),(app+'\n'+old,app,False),
+                                   (app+'\n'+app,app,False),('  mCurrentFocus=null',app,False),
+                                   ('',app,True),('',history,False),('',history.split('\n')[0]+'\n'+app,False)]:
+            with self.subTest(current=current,full=full):
+                r=subprocess.run(['/bin/sh','-c',script],env=dict(os.environ,CURRENT=current,FULL=full))
+                self.assertEqual(r.returncode==0,valid)
+
     def test_dimensions_mask_jpeg_and_blank_or_landscape(self):
         jpeg,size=visao.prepare_image(picture((1080,2400)))
         self.assertEqual(size,(1080,2400))

@@ -1,4 +1,8 @@
-MEME PILOTO 3.2.9 — AVANÇAR, CAPA, LEGENDA E COMPARTILHAR
+MEME PILOTO 3.3.3 — AVANÇAR, CAPA, LEGENDA E COMPARTILHAR
+
+Na V3.3.0, V3.3.1 ou V3.3.2, atualize main.py, instagram.py, visao.py, colar.py e colar.jar
+juntos com MODO=pausa e AUTORIZAR=NAO. Mantenha a legenda que você usa.
+Siga COLAR-LEGENDA.txt para a prévia em japonês.
 
 Para a prévia local sem IA, siga PREVIA-PHONEGRID.txt.
 A opção de visão fica desligada no exemplo abaixo.
@@ -6,7 +10,8 @@ A opção de visão fica desligada no exemplo abaixo.
 1. Atualização
 
 Use MODO=pausa e AUTORIZAR=NAO. Preserve /data e as credenciais privadas.
-Se já usa a V3.2.8, V3.2.7, V3.2.6, V3.2.5 ou V3.2.3, substitua main.py e instagram.py.
+Na V3.2.9, atualize Dockerfile, main.py, instagram.py, visao.py, colar.py, colar.jar
+e legenda-reel.txt. Para a colagem leia primeiro COLAR-LEGENDA.txt.
 Para versões mais antigas, use o pacote completo e mantenha o Dockerfile na raiz.
 
 A V3.2.9 segue a ordem da gravação com VIA_DOWNLOADS=SIM e CAPA=PRIMEIRA.
@@ -25,7 +30,7 @@ Em Variables, mantenha o restante da configuração e altere os valores
 necessários. Preserve a LEGENDA_REEL já definida no Railway.
 
 MODO=previa
-TESTE_ID=previa-v329-01
+TESTE_ID=previa-v333-01
 ORDEM_REEL=CAPA_PRIMEIRO
 AUTORIZAR=NAO
 CAPA=PRIMEIRA
@@ -44,7 +49,7 @@ diferente nesse nome ou a leitura for incerta, para sem sobrescrever.
 As cópias antigas em Downloads ficam intactas. AUTO vale apenas na prévia.
 
 Se editar uma variável individual, digite só o valor, sem aspas.
-LEGENDA_REEL substitui a descrição do Drive na rota de Downloads. Se quiser
+No modo de teclado simples, LEGENDA_REEL substitui a descrição do Drive. Se quiser
 usar a descrição do Drive, remova LEGENDA_REEL. A configuração HASHTAGS e
 uma referência pública como M1234567890 são acrescentadas. O limite total é
 300 caracteres. Use letras sem acentos, números, espaços e ._#!?,- nesta rota.
@@ -69,6 +74,11 @@ da imagem. O robô não inventa um toque se não conseguir distinguir os alvos.
 
 3. Publicação real de UM Reel pelo mesmo caminho
 
+Com COLAR_LEGENDA=EXATA, não há referência pública e a fila ficará em
+incerto após o toque. Confira o perfil e revise a fila. A confirmação
+automática abaixo usa uma referência pública, no modo de teclado simples
+ou com COLAR_LEGENDA=COM_REFERENCIA.
+
 Ative esta opção somente quando quiser publicar. A próxima execução manual
 ou agendada já pode postar, inclusive fora do horário habitual. Aplique as
 quatro mudanças abaixo juntas e mantenha as demais variáveis da etapa 2.
@@ -78,7 +88,7 @@ Substitua o exemplo de REUSAR_MP4 pelo nome exato mostrado na linha
 Nunca use AUTO no modo de publicação.
 
 MODO=publicar_reel
-TESTE_ID=reel-v329-01
+TESTE_ID=reel-v333-01
 REUSAR_MP4=SUBSTITUA_PELO_NOME_VERIFICADO
 AUTORIZAR="PUBLICAR @seuusuario"
 

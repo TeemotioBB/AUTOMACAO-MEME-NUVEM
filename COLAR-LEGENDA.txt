@@ -1,0 +1,142 @@
+PHONEGRID 3.3.3  |  COLAR A LEGENDA JAPONESA
+
+1. Troca de arquivos
+
+Antes do envio, deixe MODO=pausa e AUTORIZAR=NAO. Preserve o volume /data.
+Se já usa a série 3.3, extraia o ZIP e substitua estes cinco
+arquivos na raiz do repositório privado. Aguarde a implantação em pausa.
+
+main.py
+instagram.py
+visao.py
+colar.py
+colar.jar
+
+Na V3.2.9 envie também Dockerfile e legenda-reel.txt. Se já usa a série
+3.3 e personalizou esse TXT, mantenha o seu arquivo. Em versões anteriores
+à 3.2.9 use o projeto completo. Não misture arquivos JAR de versões
+diferentes. O código confere a integridade do auxiliar antes de ligar o celular.
+
+O arquivo legenda-reel.txt contém as quatro linhas com #TVアニメ e 💭.
+A hashtag vai sem o endereço do link. Para o erro NOREAD, use CAMPO.
+O preenchimento direto dispensa tanto a área de transferência do celular
+quanto a do PC.
+
+2. Prévia sem publicação
+
+Mantenha as credenciais privadas e o perfil existentes. No Railway, aplique
+os valores em conjunto. Use um TESTE_ID inédito e deixe HASHTAGS vazio.
+Se a última prévia registrou 105 caracteres e 4 linhas, mantenha a sua
+LEGENDA_REEL. No exemplo, o @ aponta para o arquivo do projeto. Se já
+colou as quatro linhas diretamente no Railway, pode mantê-las.
+
+MODO=previa
+AUTORIZAR=NAO
+TESTE_ID=previa-v333-01
+COLAR_LEGENDA=EXATA
+ENTRADA_LEGENDA=CAMPO
+LEGENDA_REEL=@legenda-reel.txt
+HASHTAGS=
+CAPA=PRIMEIRA
+ORDEM_REEL=CAPA_PRIMEIRO
+REUSAR_MP4=AUTO
+VIA_DOWNLOADS=SIM
+VIA_PLAYER=SIM
+DOCUMENTOS_DIRETO=SIM
+LIMPAR=NAO
+IA_TELA=NAO
+IA_VISAO=NAO
+
+Confira se a primeira foto de Recentes continua sendo a capa desejada.
+O programa usa o primeiro MP4 disponível na fila. Essa prévia usa saldo do
+PhoneGrid e não faz consulta à OpenAI com as opções acima.
+
+3. O que observar
+
+Colagem | modo EXATA | linhas 4
+Legenda validada para envio, caracteres 105 | capa PRIMEIRA
+Legenda | preparando entrada no Android antes de abrir o vídeo | CAMPO
+Legenda | entrada direta disponível | CAMPO
+Legenda | preenchimento direto | um único comando. Conferindo o texto no Instagram.
+Legenda | texto completo confirmado em Novo reel.
+Prévia validada. Não foi tocado Compartilhar.
+Desligamento confirmado. envStatus 2
+
+ENTRADA_LEGENDA escolhe como o Android recebe a legenda.
+
+CAMPO é a opção indicada se apareceu NOREAD. O programa verifica a conexão
+de automação antes de abrir o vídeo. Esse teste não lê o campo. Após a
+confirmação da capa, o programa só escreve se encontrar o campo de legenda
+vazio, ativo e editável no Instagram. Usa uma chamada ACTION_SET_TEXT para
+as quatro linhas. O Android e o campo precisam aceitar essa ação.
+Se a conexão inicial falhar, a versão 3.3.3 testa o executor do UI Automator
+em falhas de inicialização compatíveis. Nesse caso o log pode mostrar NATIVO
+no lugar de CAMPO. É uma escolha interna. Mantenha ENTRADA_LEGENDA=CAMPO.
+Só a preparação pode trocar de método, antes de escrever qualquer texto.
+
+AUTO é o padrão com COLAR_LEGENDA=EXATA e sem ENTRADA_LEGENDA. Tenta copiar a
+legenda no Android. Se a primeira leitura devolver NOREAD, escolhe CAMPO
+antes de abrir o vídeo. A tentativa pode substituir o conteúdo copiado
+no celular e deixar a legenda no histórico do teclado.
+
+CTRL_V exige uma cópia conferida no Android. Usa Ctrl+V ou a tecla Colar
+do Android quando a combinação não estiver disponível. Interrompe a
+prévia se não conseguir ler a cópia.
+
+Em todos os casos, deixe o aparelho livre durante a execução. O programa
+verifica o texto antes e depois do visto. Não envia Enter. Após uma
+tentativa no campo, jamais tenta outro método. O programa tenta apagar
+os arquivos temporários antes do desligamento.
+
+4. Se a prévia parar
+
+Mantenha AUTORIZAR=NAO. Guarde a linha
+“Interrompido” e o resultado do desligamento, sem credenciais.
+
+UIINIT ou UICONNECT indicam falha ao iniciar a automação de campos.
+FIELD, NOFIELD, LABEL ou POSITION indicam que o campo não foi confirmado.
+OCCUPIED preserva um texto anterior. UNSUPPORTED ou REFUSED indicam que o
+campo não oferece a ação ou não aceitou o preenchimento.
+JAR, TEXT ou HASH indicam falha ao validar arquivos transferidos.
+LAUNCHER, LOAD ou START indicam que o auxiliar não iniciou corretamente.
+EXIT com um número indica que o processo Android terminou com erro.
+NATIVE indica que o aparelho não oferece o executor alternativo.
+Se vier “entrada direta disponível” depois, a preparação se recuperou.
+INTERFACE, IDENTITY ou SERVICE indicam um problema de compatibilidade.
+NOREAD indica leitura sem resultado. A gravação pode ter acontecido.
+CHANGED, DIFFERENT ou FOCUS bloqueiam o atalho se a cópia ou janela mudar.
+TRANSPORT ou OUTPUT indicam que o resultado não foi confirmado.
+KEY ou CLAIM interrompem o teste sem nova tecla.
+
+A compatibilidade com o Android real do PhoneGrid depende do aparelho.
+Não repita o teste automaticamente. Ao terminar, deixe MODO=pausa.
+
+5. Texto e confirmação
+
+Para outro texto, edite legenda-reel.txt em UTF-8 ou cole o texto puro
+em LEGENDA_REEL no Railway. Use quebras de linha reais. O limite da
+colagem é de 2200 caracteres, incluindo eventual referência. O programa
+remove espaços nas extremidades e mantém as quebras internas.
+
+EXATA usa só a legenda. A referência fica interna. Se você futuramente
+ativar publicar_reel, a fila ficará em incerto após o envio. Uma legenda
+repetida não identifica um Reel novo. Confira no perfil e revise a fila
+como descrito na seção 7 do README. Não reenvie por causa de incerto.
+
+COM_REFERENCIA adiciona um espaço e o código público M seguido de dez
+caracteres. Permite a confirmação automática do Reel pelo perfil.
+Faça a prévia com o mesmo modo de colagem que pretende usar depois.
+
+NAO mantém o teclado simples da versão 3.2.9. Para voltar, restaure
+também a LEGENDA_REEL simples que usava antes. Exemplo de 35 caracteres
+contando o espaço e o identificador acrescentados pelo programa
+
+LEGENDA_REEL="Quem faria isso? #memes"
+HASHTAGS=""
+COLAR_LEGENDA=NAO
+
+Somente em previa com capa primeiro, se COLAR_LEGENDA estiver ausente,
+o arquivo @legenda-reel.txt, quebras de linha ou caracteres fora de ASCII em
+LEGENDA_REEL selecionam EXATA. Com as duas variáveis de colagem ausentes,
+essa prévia usa CAMPO. A V3.2.9 só entende a legenda simples. A seleção
+automática de EXATA nunca se aplica a uma publicação real.

@@ -1,6 +1,10 @@
-# Meme Piloto 3.2.9 • Railway + PhoneGrid • 19h de Brasília
+# Meme Piloto 3.3.3 • Railway + PhoneGrid • 19h de Brasília
 
-**Atualização para a V3.2.9** — Se usa a V3.2.8, V3.2.7, V3.2.6, V3.2.5 ou V3.2.3, aplique `MODO=pausa` e `AUTORIZAR=NAO`, substitua `main.py` e `instagram.py` juntos e siga [PREVIA-PHONEGRID.txt](PREVIA-PHONEGRID.txt). Mantenha a legenda que já existe no Railway. O caminho por Downloads com `CAPA=PRIMEIRA` usa `ORDEM_REEL=CAPA_PRIMEIRO` por padrão. A opção `LEGENDA_PRIMEIRO` conserva a ordem antiga.
+**V3.3.3 • Legenda com quebras de linha e emojis** — Use `ENTRADA_LEGENDA=CAMPO` para preencher a legenda em uma única operação pelo Android. A preparação testa a conexão antes de abrir o vídeo. Se o processo inicial falhar ao iniciar, o programa pode testar o executor do UI Automator. Após o primeiro envio ao campo, a automação confere o texto completo antes e depois do visto, sem repetir a escrita. Consulte [COLAR-LEGENDA.txt](COLAR-LEGENDA.txt).
+
+**Atualização da V3.2.9 ou da série V3.3** — Mantenha `MODO=pausa` e `AUTORIZAR=NAO` durante a troca. Substitua `main.py`, `instagram.py`, `visao.py`, `colar.py` e `colar.jar` juntos. Na V3.2.9 envie também `Dockerfile` e `legenda-reel.txt`. Preserve qualquer legenda personalizada. A compatibilidade depende do Android do PhoneGrid e do campo do Instagram.
+
+**Texto** — Com `COLAR_LEGENDA=EXATA`, a referência fica fora da legenda. Se ativar a publicação avulsa futuramente, revise a fila manualmente após o envio. `COM_REFERENCIA` acrescenta o identificador público para conferência automática. `NAO` mantém o teclado simples da V3.2.9 e o limite de 300 caracteres. Na prévia com capa primeiro, se a variável estiver ausente, o programa reconhece `@legenda-reel.txt`, várias linhas e texto fora de ASCII em `LEGENDA_REEL` e usa EXATA. Uma publicação real exige a escolha explícita da colagem.
 
 **Confirmação da capa e da legenda** — O Android pode informar que a barra superior aceita cliques. A V3.2.7 podia interpretar essa barra como uma segunda ação sobre o visto. A V3.2.9 confere na hierarquia se a barra contém o título e o botão de confirmação identificado, ativo e clicável. O ponto vem da tela atual. Um botão independente no mesmo ponto continua bloqueando o toque. A regra vale para os dois vistos do fluxo de capa primeiro. O controle de Compartilhar permanece separado.
 
@@ -100,7 +104,7 @@ Para atualizar da V2.13, use `MODO=pausa` e atualize juntos `Dockerfile`, `servi
 
 ```dotenv
 MODO=previa
-TESTE_ID=previa-v329-fixa-01
+TESTE_ID=previa-v333-fixa-01
 REUSAR_MP4=SUBSTITUA_PELO_NOME_VERIFICADO
 DOCUMENTOS_DIRETO=SIM
 VIA_PLAYER=SIM

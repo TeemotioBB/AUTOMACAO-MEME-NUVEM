@@ -1,10 +1,14 @@
-PHONEGRID V3.2.9 • CAPA PRIMEIRO, DEPOIS LEGENDA • TESTE SEM PUBLICAR
+PHONEGRID V3.3.3 • CAPA PRIMEIRO, DEPOIS LEGENDA • TESTE SEM PUBLICAR
+
+Na V3.3.0, V3.3.1 ou V3.3.2, atualize main.py, instagram.py, visao.py, colar.py e colar.jar
+juntos com MODO=pausa e AUTORIZAR=NAO. Mantenha a legenda que você usa.
+Siga COLAR-LEGENDA.txt para a prévia em japonês.
 
 1. Atualização no Railway
 
 Deixe MODO=pausa e AUTORIZAR=NAO durante a troca. Preserve o volume /data.
-Na V3.2.8, V3.2.7, V3.2.6, V3.2.5 ou V3.2.3, substitua somente main.py e instagram.py na raiz
-do repositório privado. Aguarde a implantação dos dois arquivos em pausa.
+Na V3.2.9 atualize também Dockerfile e legenda-reel.txt. Para colar japonês, quebras de linha e emojis, comece por
+COLAR-LEGENDA.txt. Os exemplos de texto simples abaixo usam COLAR_LEGENDA=NAO.
 Se preferir o pacote completo, mantenha Dockerfile e railway.toml na raiz.
 
 Na cópia enviada, os arquivos download e download (1) têm o mesmo conteúdo
@@ -24,7 +28,10 @@ Use um TESTE_ID que ainda não tenha sido usado no volume.
 
 MODO=previa
 AUTORIZAR=NAO
-TESTE_ID=previa-v329-01
+TESTE_ID=previa-v333-simples-01
+COLAR_LEGENDA=NAO
+LEGENDA_REEL="Quem faria isso? #memes"
+HASHTAGS=""
 ORDEM_REEL=CAPA_PRIMEIRO
 REUSAR_MP4=AUTO
 CAPA=PRIMEIRA
@@ -111,7 +118,7 @@ legenda está vazia antes de abrir Editar capa. Em Adicionar do rolo da
 câmera, escolhe a primeira foto em Recentes, confirma no visto superior
 direito e aguarda o retorno a Novo reel. O teclado só abre depois disso.
 
-O texto da variável LEGENDA_REEL tem prioridade sobre a descrição do Drive.
+Com COLAR_LEGENDA=NAO, LEGENDA_REEL tem prioridade sobre a descrição do Drive.
 HASHTAGS e uma referência como M1234567890 são acrescentadas ao texto
 público. Use letras sem acentos, números, espaços e os sinais ._#!?,- .
 O limite total é 300 caracteres. A gravação orienta os gestos. O programa
@@ -126,7 +133,7 @@ e que o formulário e os botões Salvar rascunho e Compartilhar estejam lá.
 
 5. O que conferir nos logs
 
-V3.2.9 | Iniciando sessão do PhoneGrid. Modo previa
+V3.3.3 | Iniciando sessão do PhoneGrid. Modo previa
 Instagram | Novo reel. Capa antes da legenda.
 Capa | primeira miniatura de Recentes selecionada.
 Capa | visto acionado uma vez. Conferindo o retorno a Novo reel.

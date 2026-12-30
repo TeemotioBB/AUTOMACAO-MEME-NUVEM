@@ -10,7 +10,7 @@ PLAYER='com.android.gallery3d'
 FILES={'com.android.documentsui','com.google.android.documentsui'}
 # Filtre no aparelho. O nome de outras janelas não deve ir para os logs.
 PLAYER_FOCUS=(
-    "focus=$(dumpsys window 2>/dev/null | grep -E '^[[:space:]]*mCurrentFocus='); "
+    f"focus=$({visao.WINDOW_FOCUS}); "
     "test \"$(echo \"$focus\" | grep -c 'mCurrentFocus=')\" = 1 && "
     r"""echo "$focus" | grep -Eq '[[:space:]]com\.android\.gallery3d/(com\.android\.gallery3d)?\.app\.MovieActivity([[:space:]}]|$)'""")
 PLAYER_PAUSE=('sleep 1; '+PLAYER_FOCUS+
@@ -1275,6 +1275,7 @@ class Instagram:
         self.cover_confirmed=False
         self.preview_warning=False
         self.last_form=None
+        self.paste_caption=None
     def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False,
                  *,guarded=False,windows=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
@@ -1785,6 +1786,20 @@ class Instagram:
 
     def _type_caption(self,caption,original=None):
         """Só tente novamente quando o aparelho confirmar que não executou input text."""
+        if self.paste_caption is not None:
+            check(cover_first() and self.cover_confirmed and original is not None,
+                  'Colagem | capa ou campo ainda não confirmado.')
+            check_empty_caption(original)
+            self._focused_tap(center(original))
+            active=self.screen('entrada da legenda')
+            check(caption_entry(active)=='foco','Colagem | sem campo de legenda ativo. Nenhum texto enviado.')
+            field=unique([n for n in active if n.get('focused')=='true' and editable(n)
+                          and n.get('enabled')=='true' and bounds(n)],'campo de colagem')
+            check_empty_caption(field)
+            check(caption_mark(field) and not COVER_DANGEROUS.search(action_id(field)),
+                  'Colagem | campo inesperado. Nenhum texto enviado.')
+            self.paste_caption(caption,center(field))
+            return
         check(TYPEABLE_CAPTION.fullmatch(caption),
               'Instagram ignorou o texto Unicode. Teste a legenda simples sem emojis ou acentos.')
         if original is not None:
@@ -1885,7 +1900,8 @@ class Instagram:
         print("Instagram | perfil conferido. Abrindo o vídeo.",flush=True)
         nodes,reel=self._open_video(uri,caption)
         if cover_name==FIRST_RECENT and cover_first():
-            check(reel and TYPEABLE_CAPTION.fullmatch(caption),'Confira o formato Reel e a legenda.')
+            check(reel and (self.paste_caption is not None or TYPEABLE_CAPTION.fullmatch(caption)),
+                  'Confira o formato Reel e a legenda.')
             try:
                 nodes=self._prepare_cover_first(nodes,caption)
                 if live:

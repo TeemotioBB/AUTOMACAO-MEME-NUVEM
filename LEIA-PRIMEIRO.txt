@@ -1,10 +1,15 @@
-MEME PILOTO 3.2.9
+MEME PILOTO 3.3.3
 
-Para a prévia sem IA no PhoneGrid, comece por PREVIA-PHONEGRID.txt.
+Na V3.3.0, V3.3.1 ou V3.3.2, atualize main.py, instagram.py, visao.py, colar.py e colar.jar
+juntos com MODO=pausa e AUTORIZAR=NAO. Mantenha a legenda que você usa.
+Siga COLAR-LEGENDA.txt para a prévia em japonês.
+
+Para colar a legenda japonesa, comece por COLAR-LEGENDA.txt.
+Para continuar usando o teclado simples, veja PREVIA-PHONEGRID.txt.
 
 Deixe MODO=pausa e AUTORIZAR=NAO durante a troca.
-Na V3.2.8, V3.2.7, V3.2.6, V3.2.5, V3.2.3 ou V3.2.2, atualize main.py e instagram.py.
-Se usa a V3.1 ou a V3.2.1, atualize também services.py.
+Na V3.2.9, envie Dockerfile, main.py, instagram.py, visao.py, colar.py, colar.jar
+e legenda-reel.txt juntos para a raiz. Em versões anteriores, use o pacote completo.
 Com Downloads e CAPA=PRIMEIRA, a capa vem antes da legenda.
 Os dois vistos aceitam uma barra clicável comum ao título e ao botão
 identificado. O fluxo continua bloqueando outros botões sobre o visto.
