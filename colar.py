@@ -11,7 +11,7 @@ from services import check, PLAYER_MODES
 from visao import FOCUS
 
 ROOT=Path(__file__).resolve().parent
-JAR_SHA256='f5c7ce4ec6c77ab11940b0828bea30acd395f9446bc6c76a369849e82d7486ae'
+JAR_SHA256='98edd0b2aaa7744e0e9fe008214a8ec132c7cd2cfbedc1a0a16097315bd6be92'
 CHUNK=1400
 
 
@@ -60,57 +60,124 @@ def _send(shell,path,raw):
         check(written,'Colagem | Transferência temporária incompleta.')
 
 
-def _run(shell,cmd):
-    # Filtre a saída no aparelho. Não registre mensagens do Android, texto ou Base64.
-    output=shell(cmd+" 2>&1 | grep -oE 'MPCLIP_[A-Z]+'")
-    if not re.fullmatch('MPCLIP_[A-Z]+',output): return 'INCOMPATIBLE'
-    return output[7:]
+# Só estes códigos fixos podem aparecer nos erros do Railway.
+ERRORS={
+    'PERM':'falha ao proteger o arquivo temporário',
+    'HASH':'sha256sum ausente ou sem acesso ao arquivo',
+    'JAR':'arquivo colar.jar diferente após transferência',
+    'TEXT':'arquivo da legenda diferente após transferência',
+    'LAUNCHER':'app_process indisponível no Android',
+    'LOAD':'o Android não carregou a classe do auxiliar',
+    'START':'o processo Android terminou sem devolver o estado',
+    'OUTPUT':'resposta do Android vazia ou em formato inesperado',
+    'VERSION':'a tecla Colar requer Android 7 ou superior',
+    'IDENTITY':'identidade de execução não reconhecida no celular',
+    'ARGUMENT':'parâmetros da cópia inválidos',
+    'SOURCE':'falha ao ler a legenda UTF-8 no aparelho',
+    'INTERFACE':'interface da área de transferência incompatível',
+    'SERVICE':'serviço da área de transferência indisponível',
+    'DENIEDSERVICE':'acesso ao serviço da área de transferência negado',
+    'WRITE':'falha do Android ao copiar a legenda',
+    'DENIEDWRITE':'o Android recusou a gravação na área de transferência',
+    'READ':'falha ao conferir o conteúdo copiado',
+    'DENIEDREAD':'o Android recusou a leitura de conferência',
+    'NOREAD':'cópia sem confirmação de leitura no Android',
+    'CHANGED':'a área de transferência mudou',
+    'DIFFERENT':'o texto da área de transferência diverge da legenda',
+    'INPUT':'comando de teclado do Android indisponível',
+    'FOCUS':'Instagram sem foco',
+    'CLAIM':'o aparelho não reservou uma tentativa única de colagem',
+    'KEY':'tecla enviada sem confirmação do Android',
+    'TRANSPORT':'falha de comunicação com o PhoneGrid',
+}
+
+
+def _status(shell,cmd):
+    try:
+        output=shell(cmd)
+    except (RuntimeError,OSError):
+        return 'TRANSPORT'
+    # O comando só devolve um código. Ignore avisos do shell, mas nunca
+    # aceite marcadores repetidos ou imprima conteúdo bruto do aparelho.
+    result=re.findall(r'^MPCLIP_([A-Z]+)\s*$',output,re.M)
+    return result[0] if len(result)==1 else 'OUTPUT'
+
+
+def _error(status,phase):
+    code=status if status in ERRORS else 'OUTPUT'
+    return f'Colagem | {phase} | {code} | {ERRORS[code]}.'
+
+
+def _command(tag,digest,shortcut=None):
+    # Caminhos, hash e operações controlados localmente. A legenda nunca
+    # aparece como argumento de app_process ou do comando de teclado.
+    folder='/data/local/tmp/'+tag
+    op='copy' if shortcut is None else 'verify'
+    common='fail() { echo "MPCLIP_$1"; exit 0; }; '
+    start=(
+        f'cd {folder} || {{ echo MPCLIP_PERM; exit 0; }}; '
+        'command -v app_process >/dev/null || fail LAUNCHER; '
+        'command -v input >/dev/null || fail INPUT; '
+        'chmod 400 colar.jar texto || fail PERM; '
+        'verify() { h=$(sha256sum < "$1" 2>/dev/null) || fail HASH; '
+        'test "${h%% *}" = "$2" || fail "$3"; }; '
+        f'verify colar.jar {JAR_SHA256} JAR; verify texto {digest} TEXT; '
+        'msg=$(CLASSPATH="$PWD/colar.jar" app_process /system/bin '
+        f'br.piloto.Colar {op} {tag} "$PWD/texto" 2>&1); rc=$?; '
+        'case "$msg" in *ClassNotFoundException*|*NoClassDefFoundError*) fail LOAD;; esac; '
+        'test "$rc" = 0 || fail START; '
+        's=$(printf "%s\\n" "$msg" | grep -E "^MPCLIP_[A-Z]+$"); '
+        'case "$s" in MPCLIP_MATCHCTRL|MPCLIP_MATCHPASTE) ;; '
+        'MPCLIP_*) echo "$s"; exit 0;; *) fail OUTPUT;; esac; '
+    )
+    if shortcut is None:
+        # No Android 12 keycombination existe, mas pode não marcar Ctrl no evento V.
+        return (common+start+'if [ "$s" = MPCLIP_MATCHCTRL ] && input --help 2>&1 | grep -q keycombination; '
+                'then echo MPCLIP_CTRL; else echo MPCLIP_PASTE; fi')
+    check(shortcut in ('CTRL','PASTE'),'Comando de colagem inválido.')
+    key='input keyboard keycombination 113 50' if shortcut=='CTRL' else 'input keyevent 279'
+    # O diretório de uso único impede uma segunda tecla até se um pedido
+    # inteiro for reenviado pelo transporte. Nunca tente os dois comandos.
+    guard='ig || fail FOCUS; '
+    return (common+f'ig() ( {FOCUS} ); '+guard+start
+            +'mkdir tecla 2>/dev/null || fail CLAIM; '+guard
+            +key+' >/dev/null 2>&1 && echo MPCLIP_SENT || fail KEY')
 
 
 @contextlib.contextmanager
-def session(shell,jar):
+def session(shell,jar,caption):
     if jar is None:
         yield None
         return
-    folder='/data/local/tmp/mplegenda_'+secrets.token_hex(12)
-    file=folder+'/colar.jar'
-    runner=f'uiautomator runtest {file} -c br.piloto.Colar'
-    print('Colagem | verificando o auxiliar do Android antes de abrir o vídeo.',flush=True)
+    tag='mplegenda_'+secrets.token_hex(12)
+    folder='/data/local/tmp/'+tag
+    raw=caption.encode('utf-8')
+    digest=hashlib.sha256(raw).hexdigest()
+    print('Colagem | copiando e conferindo a legenda no Android antes de abrir o vídeo.',flush=True)
     check(shell(f'umask 077; mkdir {folder} && echo MPDIR')=='MPDIR',
           'Colagem | Pasta temporária indisponível no aparelho.')
     try:
-        _send(shell,file,jar)
-        try:
-            status=_run(shell,f'chmod 400 {file} && test "$(sha256sum {file} | cut -d " " -f1)" = '
-                              f'{JAR_SHA256} && {runner}#testReady')
-        except (RuntimeError,OSError):
-            status='INCOMPATIBLE'
-        check(status=='READY','Colagem | Android sem suporte ao auxiliar ou à área de transferência. '
-              'Instagram não acionado.')
-        print('Colagem | auxiliar disponível. Nenhuma colagem até abrir o campo.',flush=True)
+        _send(shell,folder+'/colar.jar',jar)
+        _send(shell,folder+'/texto',raw)
+        shortcut=_status(shell,_command(tag,digest))
+        check(shortcut in ('CTRL','PASTE'),_error(shortcut,'cópia')+' Instagram não acionado.')
+        name='Ctrl+V' if shortcut=='CTRL' else 'tecla Colar'
+        print('Colagem | cópia integral conferida no Android |',name,flush=True)
+        attempted=False
 
-        def paste(value,x,y):
-            raw=value.encode('utf-8')
-            path=folder+'/texto'
-            _send(shell,path,raw)
-            digest=hashlib.sha256(raw).hexdigest()
-            # Os valores de x e y vêm do campo com foco identificado na leitura atual.
-            cmd=(f'test "$(sha256sum {path} | cut -d " " -f1)" = {digest} && '
-                 f'( {FOCUS} ) && {runner}#testPaste -e x {x:d} -e y {y:d} '
-                 f'-e value "$(base64 < {path} | tr -d \'\\r\\n\')"')
-            try:
-                status=_run(shell,cmd)
-            except (RuntimeError,OSError):
-                raise RuntimeError('Colagem | Resposta perdida. Sem repetir o gesto.') from None
-            reasons={'FIELD':'campo sem foco ou já preenchido','CHANGED':'o foco ou o campo mudou',
-                     'DENIED':'o campo recusou a ação Colar','DIFFERENT':'texto colado sem confirmação integral',
-                     'ERROR':'falha ao acessar a área de transferência ou o campo'}
-            check(status=='OK','Colagem | '+reasons.get(status,'integridade, foco ou resposta sem confirmação')
-                  +'. Sem repetir o gesto.')
+        def paste(value):
+            nonlocal attempted
+            check(not attempted and value==caption,'Colagem | tentativa repetida ou legenda diferente.')
+            attempted=True
+            status=_status(shell,_command(tag,digest,shortcut))
+            check(status=='SENT',_error(status,'campo')+' Sem repetir o gesto.')
+            print('Legenda |',name,'| um único comando. Conferindo o texto no Instagram.',flush=True)
+
         yield paste
     finally:
         try:
-            cleaned=shell(f'rm -f {folder}/texto {file} && rmdir {folder} && echo MPCLEANCLIP')
+            cleaned=shell(f'rmdir {folder}/tecla 2>/dev/null; '
+                          f'rm -f {folder}/texto {folder}/colar.jar && rmdir {folder} && echo MPCLEANCLIP')
         except (RuntimeError,OSError):
             cleaned=''
         if cleaned!='MPCLEANCLIP': print('Aviso | limpeza dos arquivos de colagem sem confirmação.',flush=True)

@@ -104,9 +104,9 @@ def run(db,drive,phone,mode,day):
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
     if visao.enabled():
         print('Visão | auxílio à navegação | limite',os.getenv('VISAO_MAX','3'),flush=True)
-    print('V3.3.0 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
+    print('V3.3.1 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
     if mode=='previa': print('Prévia | Compartilhar bloqueado durante todo o teste.',flush=True)
-    with phone.session(), colar.session(phone.shell if jar else None,jar) as paste:
+    with phone.session(), colar.session(phone.shell if jar else None,jar,caption) as paste:
         if automatic:
             uri=phone.auto_copy(f['md5Checksum'])
             if uri is None:
