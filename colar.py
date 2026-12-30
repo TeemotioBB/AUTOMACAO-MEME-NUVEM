@@ -11,7 +11,7 @@ from services import check, PLAYER_MODES
 from visao import FOCUS
 
 ROOT=Path(__file__).resolve().parent
-JAR_SHA256='43aff6ef4623b4c824f157fd8a4995261ff6c9d6921d2198f398f410f4c580e9'
+JAR_SHA256='269ef208f7addb526d05e5ed12ba19e258694d8fb1c09feaa298d94a5971dabc'
 CHUNK=1400
 
 
@@ -115,8 +115,8 @@ DIAG=(
     'diag() { { echo "rc=$rc sdk=$(getprop ro.build.version.sdk)"; '
     'printf "%s\\n" "$msg" | head -n 6; '
     'logcat -d -t 400 -s AndroidRuntime:E 2>/dev/null | '
-    'grep -E "Exception|Error|br\\.piloto|FATAL" | tail -n 10; '
-    '} | cut -c1-220 | sed "s/^/MPDIAG /"; }; '
+    'grep -E "Exception|Error|br\\.piloto|FATAL|[[:space:]]at " | tail -n 30; '
+    '} | cut -c1-400 | sed "s/^/MPDIAG /"; }; '
 )
 
 
@@ -127,7 +127,7 @@ def _status(shell,cmd):
         return 'TRANSPORT'
     # O comando só devolve um código. Ignore avisos do shell, mas nunca
     # aceite marcadores repetidos ou imprima conteúdo bruto do aparelho.
-    for line in re.findall(r'^MPDIAG (.*)$',output,re.M)[:20]:
+    for line in re.findall(r'^MPDIAG (.*)$',output,re.M)[:40]:
         print('Colagem | diagnóstico |',line.strip(),flush=True)
     result=re.findall(r'^MPCLIP_([A-Z]+)\s*$',output,re.M)
     return result[0] if len(result)==1 else 'OUTPUT'
