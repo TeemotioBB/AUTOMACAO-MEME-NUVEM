@@ -109,6 +109,17 @@ ERRORS={
 }
 
 
+# Quando o processo Android morre, mostra a causa. O stack trace de exceção não
+# tratada vai para o logcat, não para a saída do app_process. Não contém a legenda.
+DIAG=(
+    'diag() { { echo "rc=$rc sdk=$(getprop ro.build.version.sdk)"; '
+    'printf "%s\\n" "$msg" | head -n 6; '
+    'logcat -d -t 400 -s AndroidRuntime:E 2>/dev/null | '
+    'grep -E "Exception|Error|br\\.piloto|FATAL" | tail -n 10; '
+    '} | cut -c1-220 | sed "s/^/MPDIAG /"; }; '
+)
+
+
 def _status(shell,cmd):
     try:
         output=shell(cmd)
@@ -116,6 +127,8 @@ def _status(shell,cmd):
         return 'TRANSPORT'
     # O comando só devolve um código. Ignore avisos do shell, mas nunca
     # aceite marcadores repetidos ou imprima conteúdo bruto do aparelho.
+    for line in re.findall(r'^MPDIAG (.*)$',output,re.M)[:20]:
+        print('Colagem | diagnóstico |',line.strip(),flush=True)
     result=re.findall(r'^MPCLIP_([A-Z]+)\s*$',output,re.M)
     return result[0] if len(result)==1 else 'OUTPUT'
 
@@ -156,23 +169,23 @@ def _command(tag,digest,shortcut=None,point=None):
         'msg=$(CLASSPATH="$PWD/colar.jar" app_process /system/bin '
         f'br.piloto.{operation} {tag} "$PWD/texto"{coords} 2>&1); rc=$?; '
         'case "$msg" in *ClassNotFoundException*|*NoClassDefFoundError*) fail LOAD;; esac; '
-        'test "$rc" = 0 || fail START; '
+        'test "$rc" = 0 || { diag; fail START; }; '
         's=$(printf "%s\\n" "$msg" | grep -E "^MPCLIP_[A-Z]+$"); '
     )
     if direct:
-        return common+start+'echo "$s"'
+        return common+DIAG+start+'echo "$s"'
     start+=('case "$s" in MPCLIP_MATCHCTRL|MPCLIP_MATCHPASTE) ;; '
             'MPCLIP_*) echo "$s"; exit 0;; *) fail OUTPUT;; esac; ')
     if shortcut is None:
         # No Android 12 keycombination existe, mas pode não marcar Ctrl no evento V.
-        return (common+start+'if [ "$s" = MPCLIP_MATCHCTRL ] && input --help 2>&1 | grep -q keycombination; '
+        return (common+DIAG+start+'if [ "$s" = MPCLIP_MATCHCTRL ] && input --help 2>&1 | grep -q keycombination; '
                 'then echo MPCLIP_CTRL; else echo MPCLIP_PASTE; fi')
     check(shortcut in ('CTRL','PASTE'),'Comando de colagem inválido.')
     key='input keyboard keycombination 113 50' if shortcut=='CTRL' else 'input keyevent 279'
     # O diretório de uso único impede uma segunda tecla até se um pedido
     # inteiro for reenviado pelo transporte. Nunca tente os dois comandos.
     guard='ig || fail FOCUS; '
-    return (common+f'ig() ( {FOCUS} ); '+guard+start
+    return (common+DIAG+f'ig() ( {FOCUS} ); '+guard+start
             +'mkdir tecla 2>/dev/null || fail CLAIM; '+guard
             +key+' >/dev/null 2>&1 && echo MPCLIP_SENT || fail KEY')
 
