@@ -1,4 +1,5 @@
 import hashlib
+import colar
 import visao
 from ajustes import assets,slot
 import os, time, re, sqlite3, secrets, datetime, sys, fcntl
@@ -30,6 +31,7 @@ def run(db,drive,phone,mode,day):
               'VIA_PLAYER=SIM, DOCUMENTOS_DIRETO=SIM e CAPA=PRIMEIRA ou NAO.')
     if mode==REEL_MODE: reel_authorization()
     visao.validate(mode)
+    paste_mode=colar.configured(mode,cover_first())
     if os.getenv('VIA_DOWNLOADS')=='SIM':
         check(mode in PLAYER_MODES and os.getenv('LIMPAR','NAO')=='NAO'
               and os.getenv('VIA_PLAYER')=='SIM' and os.getenv('DOCUMENTOS_DIRETO')=='SIM'
@@ -55,10 +57,16 @@ def run(db,drive,phone,mode,day):
     marker='M'+ref[:10]
     # Legenda opcional para este vídeo. Não altera a descrição no Drive nem o agendamento antigo.
     custom=os.getenv('LEGENDA_REEL','').strip() if mode in PLAYER_MODES and os.getenv('VIA_DOWNLOADS')=='SIM' else ''
-    caption,cover=assets(drive,dict(f,description=custom) if custom else f,marker)
+    if paste_mode!='NAO':
+        caption,cover=colar.text(custom,marker,paste_mode),None
+        jar=colar.verify_jar()
+        print('Colagem | modo',paste_mode,'| linhas',caption.count('\n')+1,flush=True)
+    else:
+        jar=None
+        caption,cover=assets(drive,dict(f,description=custom) if custom else f,marker)
     if mode==REEL_MODE or cover_first():
         check(caption!=marker,'Preencha a descrição do MP4 no Drive ou LEGENDA_REEL antes de iniciar.')
-    if os.getenv('VIA_PLAYER')=='SIM':
+    if os.getenv('VIA_PLAYER')=='SIM' and jar is None:
         check(TYPEABLE_CAPTION.fullmatch(caption),
               'Use uma legenda e hashtags simples pelo player, sem emojis ou acentos. Confira a descrição no Drive.')
     print('Legenda validada para envio, caracteres',len(caption),'| capa',os.getenv('CAPA','NAO'))
@@ -96,9 +104,9 @@ def run(db,drive,phone,mode,day):
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
     if visao.enabled():
         print('Visão | auxílio à navegação | limite',os.getenv('VISAO_MAX','3'),flush=True)
-    print('V3.2.9 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
+    print('V3.3.0 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
     if mode=='previa': print('Prévia | Compartilhar bloqueado durante todo o teste.',flush=True)
-    with phone.session():
+    with phone.session(), colar.session(phone.shell if jar else None,jar) as paste:
         if automatic:
             uri=phone.auto_copy(f['md5Checksum'])
             if uri is None:
@@ -131,6 +139,7 @@ def run(db,drive,phone,mode,day):
             print('Galeria confirmada')
         if mode=='galeria': return
         app=Instagram(phone,user,auto_name=name) if automatic else Instagram(phone,user)
+        if paste is not None: app.paste_caption=paste
         app.prepare(uri,caption,cover_name)
         if mode=='previa':
             if app.preview_warning is True:
@@ -149,6 +158,12 @@ def run(db,drive,phone,mode,day):
             button=app.button(caption)
             state('incerto')
             app.tap(button)
+        if paste_mode=='EXATA':
+            # Uma legenda reutilizada não distingue o Reel novo de um antigo.
+            time.sleep(30)
+            print('Publicação | sem código público, estado incerto. Confira o perfil e revise a fila.'
+                  ' Não repita o envio.',flush=True)
+            return
         app.confirm(marker)
         state('confirmado')
         if os.getenv('LIMPAR')=='SIM':
