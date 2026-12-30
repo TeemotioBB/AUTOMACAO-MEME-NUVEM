@@ -1,5 +1,0 @@
-[build]
-builder = "DOCKERFILE"
-[deploy]
-cronSchedule = "0 22 * * *"
-restartPolicyType = "NEVER"
