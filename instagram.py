@@ -1798,7 +1798,7 @@ class Instagram:
             check_empty_caption(field)
             check(caption_mark(field) and not COVER_DANGEROUS.search(action_id(field)),
                   'Colagem | campo inesperado. Nenhum texto enviado.')
-            self.paste_caption(caption)
+            self.paste_caption(caption,center(field))
             return
         check(TYPEABLE_CAPTION.fullmatch(caption),
               'Instagram ignorou o texto Unicode. Teste a legenda simples sem emojis ou acentos.')

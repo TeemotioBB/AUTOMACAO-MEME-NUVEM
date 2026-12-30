@@ -11,14 +11,21 @@ from services import check, PLAYER_MODES
 from visao import FOCUS
 
 ROOT=Path(__file__).resolve().parent
-JAR_SHA256='98edd0b2aaa7744e0e9fe008214a8ec132c7cd2cfbedc1a0a16097315bd6be92'
+JAR_SHA256='43aff6ef4623b4c824f157fd8a4995261ff6c9d6921d2198f398f410f4c580e9'
 CHUNK=1400
+
+
+def entry_method():
+    method=os.getenv('ENTRADA_LEGENDA','AUTO')
+    check(method in ('AUTO','CAMPO','CTRL_V'),'Use ENTRADA_LEGENDA=AUTO, CAMPO ou CTRL_V.')
+    return method
 
 
 def configured(mode,cover_first):
     option=os.getenv('COLAR_LEGENDA','NAO')
     check(option in ('NAO','EXATA','COM_REFERENCIA'),'Confira COLAR_LEGENDA.')
     if option!='NAO':
+        entry_method()
         check(mode in PLAYER_MODES and cover_first and os.getenv('VIA_PLAYER')=='SIM'
               and os.getenv('VIA_DOWNLOADS')=='SIM' and os.getenv('CAPA')=='PRIMEIRA',
               'Colagem exige previa ou publicar_reel, Downloads, player e capa PRIMEIRA antes da legenda.')
@@ -89,6 +96,16 @@ ERRORS={
     'CLAIM':'o aparelho não reservou uma tentativa única de colagem',
     'KEY':'tecla enviada sem confirmação do Android',
     'TRANSPORT':'falha de comunicação com o PhoneGrid',
+    'UIINIT':'não foi possível iniciar o controle de campos do Android',
+    'UICONNECT':'Android não confirmou a conexão para preencher o campo',
+    'UIFIELD':'Android interrompeu o acesso ao campo',
+    'NOFIELD':'campo ativo indisponível no Android',
+    'FIELD':'campo de legenda sem foco, protegido ou incompatível',
+    'POSITION':'o campo ativo mudou de posição',
+    'OCCUPIED':'o campo de legenda já contém texto',
+    'LABEL':'o campo ativo não foi reconhecido como legenda',
+    'UNSUPPORTED':'o campo não oferece a ação de definir texto',
+    'REFUSED':'o campo recusou o preenchimento direto',
 }
 
 
@@ -108,28 +125,44 @@ def _error(status,phase):
     return f'Colagem | {phase} | {code} | {ERRORS[code]}.'
 
 
-def _command(tag,digest,shortcut=None):
+def _command(tag,digest,shortcut=None,point=None):
     # Caminhos, hash e operações controlados localmente. A legenda nunca
     # aparece como argumento de app_process ou do comando de teclado.
     folder='/data/local/tmp/'+tag
-    op='copy' if shortcut is None else 'verify'
+    direct=shortcut in ('PROBE','CAMPO')
+    operation='Colar copy' if shortcut is None else 'Colar verify'
+    before=''
+    coords=''
+    if direct:
+        operation='Campo probe'
+        if shortcut=='CAMPO':
+            check(isinstance(point,tuple) and len(point)==2 and
+                  all(type(n) is int and 0<=n<100000 for n in point),
+                  'Legenda | campo sem posição válida.')
+            operation='Campo fill'
+            coords=f' {point[0]} {point[1]}'
+            before=f'( {FOCUS} ) || fail FOCUS; mkdir tecla 2>/dev/null || fail CLAIM; '
+    keyboard='' if direct else 'command -v input >/dev/null || fail INPUT; '
     common='fail() { echo "MPCLIP_$1"; exit 0; }; '
     start=(
         f'cd {folder} || {{ echo MPCLIP_PERM; exit 0; }}; '
         'command -v app_process >/dev/null || fail LAUNCHER; '
-        'command -v input >/dev/null || fail INPUT; '
+        f'{keyboard}'
         'chmod 400 colar.jar texto || fail PERM; '
         'verify() { h=$(sha256sum < "$1" 2>/dev/null) || fail HASH; '
         'test "${h%% *}" = "$2" || fail "$3"; }; '
         f'verify colar.jar {JAR_SHA256} JAR; verify texto {digest} TEXT; '
+        f'{before}'
         'msg=$(CLASSPATH="$PWD/colar.jar" app_process /system/bin '
-        f'br.piloto.Colar {op} {tag} "$PWD/texto" 2>&1); rc=$?; '
+        f'br.piloto.{operation} {tag} "$PWD/texto"{coords} 2>&1); rc=$?; '
         'case "$msg" in *ClassNotFoundException*|*NoClassDefFoundError*) fail LOAD;; esac; '
         'test "$rc" = 0 || fail START; '
         's=$(printf "%s\\n" "$msg" | grep -E "^MPCLIP_[A-Z]+$"); '
-        'case "$s" in MPCLIP_MATCHCTRL|MPCLIP_MATCHPASTE) ;; '
-        'MPCLIP_*) echo "$s"; exit 0;; *) fail OUTPUT;; esac; '
     )
+    if direct:
+        return common+start+'echo "$s"'
+    start+=('case "$s" in MPCLIP_MATCHCTRL|MPCLIP_MATCHPASTE) ;; '
+            'MPCLIP_*) echo "$s"; exit 0;; *) fail OUTPUT;; esac; ')
     if shortcut is None:
         # No Android 12 keycombination existe, mas pode não marcar Ctrl no evento V.
         return (common+start+'if [ "$s" = MPCLIP_MATCHCTRL ] && input --help 2>&1 | grep -q keycombination; '
@@ -153,24 +186,39 @@ def session(shell,jar,caption):
     folder='/data/local/tmp/'+tag
     raw=caption.encode('utf-8')
     digest=hashlib.sha256(raw).hexdigest()
-    print('Colagem | copiando e conferindo a legenda no Android antes de abrir o vídeo.',flush=True)
+    method=entry_method()
+    print('Legenda | preparando entrada no Android antes de abrir o vídeo |',method,flush=True)
     check(shell(f'umask 077; mkdir {folder} && echo MPDIR')=='MPDIR',
           'Colagem | Pasta temporária indisponível no aparelho.')
     try:
         _send(shell,folder+'/colar.jar',jar)
         _send(shell,folder+'/texto',raw)
-        shortcut=_status(shell,_command(tag,digest))
-        check(shortcut in ('CTRL','PASTE'),_error(shortcut,'cópia')+' Instagram não acionado.')
-        name='Ctrl+V' if shortcut=='CTRL' else 'tecla Colar'
-        print('Colagem | cópia integral conferida no Android |',name,flush=True)
+        if method!='CAMPO':
+            shortcut=_status(shell,_command(tag,digest))
+            # Somente na preparação, antes de agir em qualquer campo. Nunca
+            # troque o gesto após uma tentativa ou uma resposta incerta.
+            if method=='AUTO' and shortcut=='NOREAD':
+                print('Colagem | NOREAD | sem Ctrl+V. Verificando a entrada direta.',flush=True)
+                method='CAMPO'
+            else:
+                check(shortcut in ('CTRL','PASTE'),_error(shortcut,'cópia')+' Instagram não acionado.')
+                name='Ctrl+V' if shortcut=='CTRL' else 'tecla Colar'
+                print('Colagem | cópia integral conferida no Android |',name,flush=True)
+        if method=='CAMPO':
+            ready=_status(shell,_command(tag,digest,'PROBE'))
+            check(ready=='READY',_error(ready,'preparação do campo')+' Instagram não acionado.')
+            shortcut='CAMPO'
+            name='preenchimento direto'
+            print('Legenda | conexão com o Android confirmada. Entrada direta no campo.',flush=True)
         attempted=False
 
-        def paste(value):
+        def paste(value,point=None):
             nonlocal attempted
             check(not attempted and value==caption,'Colagem | tentativa repetida ou legenda diferente.')
             attempted=True
-            status=_status(shell,_command(tag,digest,shortcut))
-            check(status=='SENT',_error(status,'campo')+' Sem repetir o gesto.')
+            status=_status(shell,_command(tag,digest,shortcut,point))
+            expected='FILLED' if shortcut=='CAMPO' else 'SENT'
+            check(status==expected,_error(status,'campo')+' Sem repetir o gesto.')
             print('Legenda |',name,'| um único comando. Conferindo o texto no Instagram.',flush=True)
 
         yield paste
