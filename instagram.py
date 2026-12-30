@@ -1084,6 +1084,12 @@ def share_obstacle(nodes,button,draft):
             # O texto pode estar dentro do botão. Um irmão sobreposto não é seu pai.
             if not (contains_control(n,button) and not contains_control(n,draft)
                     and (words or re.search(r'(?:^|_)(?:share|publish|post)(?:_button)?$',player_id(n),re.I))):
+                # Só estrutura da tela (classe, id e posição), sem conteúdo.
+                for tag,item in (('botão',button),('rascunho',draft),('obstáculo',n)):
+                    print('Rodapé |',tag,'|',item.get('class','').split('.')[-1],'|',player_id(item) or 'sem id',
+                          '|',bounds(item),'| clicável',item.get('clickable'),
+                          '| contém botão',contains_control(item,button),
+                          '| contém rascunho',contains_control(item,draft),flush=True)
                 return 'outro controle clicável'
     if grouped: print('Rodapé | agrupador comum de Salvar rascunho e Compartilhar identificado.',flush=True)
     return None
