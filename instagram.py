@@ -1062,11 +1062,11 @@ def paired_footer(row,button,draft):
         bounds(row)[3]-bounds(row)[1]<=3*max(v-y,b-t))
 
 
-def share_obstacle(nodes,button,draft):
+def share_obstacle(nodes,button,draft,point=None):
     """Diagnóstico local, também usado como bloqueio obrigatório antes de publicar."""
     if button.get('enabled')!='true' or draft.get('enabled')!='true':
         return 'botão desativado'
-    x,y=center(button)
+    x,y=point or center(button)
     grouped=False
     for n,(l,t,r,b) in visible_boxes(nodes):
         if not (l<=x<r and t<=y<b): continue
@@ -1084,15 +1084,24 @@ def share_obstacle(nodes,button,draft):
             # O texto pode estar dentro do botão. Um irmão sobreposto não é seu pai.
             if not (contains_control(n,button) and not contains_control(n,draft)
                     and (words or re.search(r'(?:^|_)(?:share|publish|post)(?:_button)?$',player_id(n),re.I))):
-                # Só estrutura da tela (classe, id e posição), sem conteúdo.
-                for tag,item in (('botão',button),('rascunho',draft),('obstáculo',n)):
-                    print('Rodapé |',tag,'|',item.get('class','').split('.')[-1],'|',player_id(item) or 'sem id',
-                          '|',bounds(item),'| clicável',item.get('clickable'),
-                          '| contém botão',contains_control(item,button),
-                          '| contém rascunho',contains_control(item,draft),flush=True)
                 return 'outro controle clicável'
     if grouped: print('Rodapé | agrupador comum de Salvar rascunho e Compartilhar identificado.',flush=True)
     return None
+
+
+def share_point(nodes,button,draft):
+    """Devolve (ponto, motivo). Se algo cobre o centro, tente a borda superior do próprio botão."""
+    point=center(button)
+    reason=share_obstacle(nodes,button,draft)
+    if reason!='outro controle clicável': return point,reason
+    for n,(l,t,r,b) in visible_boxes(nodes):
+        if (n.get('clickable')!='true' or not contains_control(n,button) or contains_control(n,draft)):
+            continue
+        edge=(point[0],t+8)
+        if edge[1]<point[1] and not share_obstacle(nodes,button,draft,edge):
+            print('Rodapé | centro coberto. Ponto livre no botão',edge,flush=True)
+            return edge,None
+    return point,reason
 
 
 def completed_reel(nodes,caption,*,cover_confirmed=False):
@@ -1105,9 +1114,9 @@ def completed_reel(nodes,caption,*,cover_confirmed=False):
 def share_target(nodes,caption,*,cover_confirmed=False):
     """Somente na publicação, exija também que o ponto do gesto seja seguro."""
     button,draft=completed_reel(nodes,caption,cover_confirmed=cover_confirmed)
-    reason=share_obstacle(nodes,button,draft)
+    point,reason=share_point(nodes,button,draft)
     if reason: raise RuntimeError('Compartilhar bloqueado. '+reason.capitalize()+'.')
-    return center(button)
+    return point
 
 
 def blank_reel(nodes,caption):
@@ -1916,7 +1925,7 @@ class Instagram:
                 else:
                     footer=completed_reel(nodes,caption,cover_confirmed=self.cover_confirmed)
                     # Apenas informe o impedimento. A prévia nunca prepara o gesto final.
-                    reason=share_obstacle(nodes,*footer)
+                    reason=share_point(nodes,*footer)[1]
                     if reason:
                         self.preview_warning=True
                         print('Prévia | Compartilhar indisponível |',reason,flush=True)
