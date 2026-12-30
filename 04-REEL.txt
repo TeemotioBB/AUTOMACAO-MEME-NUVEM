@@ -1,4 +1,4 @@
-MEME PILOTO 3.2.3 — AVANÇAR, LEGENDA, CAPA E COMPARTILHAR
+MEME PILOTO 3.2.9 — AVANÇAR, CAPA, LEGENDA E COMPARTILHAR
 
 Para a prévia local sem IA, siga PREVIA-PHONEGRID.txt.
 A opção de visão fica desligada no exemplo abaixo.
@@ -6,14 +6,13 @@ A opção de visão fica desligada no exemplo abaixo.
 1. Atualização
 
 Use MODO=pausa e AUTORIZAR=NAO. Preserve /data e as credenciais privadas.
-Extraia o ZIP na raiz do projeto. Para atualizar a V3.2.2, os arquivos de
-execução alterados são main.py e instagram.py. Para versões anteriores,
-prefira o pacote completo. Mantenha o Dockerfile corrigido na raiz.
+Se já usa a V3.2.8, V3.2.7, V3.2.6, V3.2.5 ou V3.2.3, substitua main.py e instagram.py.
+Para versões mais antigas, use o pacote completo e mantenha o Dockerfile na raiz.
 
-A V3.2.3 identifica a tela depois do toque em Editar capa e reconhece
-variações do rótulo do rolo da câmera. Se a tela estiver carregando, faz
-outra leitura. Confira os diagnósticos “Capa | leitura” no log. A prévia
-usa saldo do PhoneGrid e pode falhar se o app mudar de tela.
+A V3.2.9 segue a ordem da gravação com VIA_DOWNLOADS=SIM e CAPA=PRIMEIRA.
+A configuração padrão é ORDEM_REEL=CAPA_PRIMEIRO. O valor alternativo
+LEGENDA_PRIMEIRO existe para compatibilidade com o fluxo antigo.
+A prévia usa saldo do PhoneGrid. A validação local usou telas simuladas.
 
 2. Prévia sem postagem
 
@@ -23,12 +22,12 @@ Ele não compara a foto com o print. Deixe o Instagram conectado à conta
 certa e o telefone desligado até o início da execução.
 
 Em Variables, mantenha o restante da configuração e altere os valores
-necessários. Substitua a frase de exemplo pela sua legenda antes de executar.
+necessários. Preserve a LEGENDA_REEL já definida no Railway.
 
 MODO=previa
-TESTE_ID=previa-v323-01
+TESTE_ID=previa-v329-01
+ORDEM_REEL=CAPA_PRIMEIRO
 AUTORIZAR=NAO
-LEGENDA_REEL="Quem faria isso? #memes"
 CAPA=PRIMEIRA
 IA_VISAO=NAO
 IA_TELA=NAO
@@ -50,12 +49,18 @@ usar a descrição do Drive, remova LEGENDA_REEL. A configuração HASHTAGS e
 uma referência pública como M1234567890 são acrescentadas. O limite total é
 300 caracteres. Use letras sem acentos, números, espaços e ._#!?,- nesta rota.
 
-A V3.2.3 procura Avançar no canto inferior direito. O texto e o botão podem
-ocupar a mesma posição no Android. O robô não toca em Editar vídeo.
-Em Novo reel, confere a legenda, toca em Editar capa, Adicionar do rolo da
-câmera, escolhe a primeira foto e procura o visto no alto à direita.
-A prévia termina antes de Compartilhar. Acompanhe o recorte da capa.
+O programa toca em Avançar e abre Editar capa com a legenda ainda vazia.
+Em Adicionar do rolo da câmera, escolhe a primeira foto de Recentes.
+Confirma a capa no visto do alto à direita e aguarda o retorno a Novo reel.
+Depois abre a legenda, digita uma vez e confere o valor antes de tocar no
+visto da legenda. O título pode continuar Novo reel. O programa verifica
+a legenda novamente no formulário, com o rodapé visível.
+Na V3.2.9 o rodapé também pode aparecer durante a digitação. A publicação
+exige que o visto da legenda desapareça e o texto continue correto.
+A prévia termina antes de Compartilhar. Confira a foto e o recorte.
 Procure “Prévia validada” e “Desligamento confirmado. envStatus 2”.
+Se houver “Compartilhar indisponível” ou “Publicação bloqueada”, mantenha
+AUTORIZAR=NAO. As linhas “Mapa |” ajudam a identificar o controle em conflito.
 
 A visão é opcional e pode enviar capturas do Instagram à OpenAI. Consulte
 03-VISAO.txt para custos e privacidade. “Preparando captura” acontece antes
@@ -73,7 +78,7 @@ Substitua o exemplo de REUSAR_MP4 pelo nome exato mostrado na linha
 Nunca use AUTO no modo de publicação.
 
 MODO=publicar_reel
-TESTE_ID=reel-v323-01
+TESTE_ID=reel-v329-01
 REUSAR_MP4=SUBSTITUA_PELO_NOME_VERIFICADO
 AUTORIZAR="PUBLICAR @seuusuario"
 

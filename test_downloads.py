@@ -29,7 +29,8 @@ class DownloadsTests(unittest.TestCase):
 
     def setUp(self):
         player.PlayerTests.setUp(self)
-        self.enterContext(patch.dict(os.environ,VIA_DOWNLOADS='SIM'))
+        # Cenários gravados até a V3.2.3. A ordem padrão nova tem testes próprios.
+        self.enterContext(patch.dict(os.environ,VIA_DOWNLOADS='SIM',ORDEM_REEL='LEGENDA_PRIMEIRO'))
         self.status='Status: ok\nActivity: com.android.documentsui/.ViewDownloadsActivity'
 
     def shell(self,cmd):

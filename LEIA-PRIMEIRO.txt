@@ -1,10 +1,18 @@
-MEME PILOTO 3.2.3
+MEME PILOTO 3.2.9
 
 Para a prévia sem IA no PhoneGrid, comece por PREVIA-PHONEGRID.txt.
 
 Deixe MODO=pausa e AUTORIZAR=NAO durante a troca.
-Se usa a V3.2.2, atualize main.py e instagram.py.
+Na V3.2.8, V3.2.7, V3.2.6, V3.2.5, V3.2.3 ou V3.2.2, atualize main.py e instagram.py.
 Se usa a V3.1 ou a V3.2.1, atualize também services.py.
+Com Downloads e CAPA=PRIMEIRA, a capa vem antes da legenda.
+Os dois vistos aceitam uma barra clicável comum ao título e ao botão
+identificado. O fluxo continua bloqueando outros botões sobre o visto.
+Mantenha LEGENDA_REEL no Railway e use um novo TESTE_ID.
+A V3.2.9 permite confirmar a legenda na mesma tela do rodapé.
+O programa confere o texto antes e depois do visto sem digitar outra vez.
+O rodapé identifica o formulário sem exigir que Compartilhar esteja livre
+para editar a capa. Um aviso de publicação bloqueada pede revisão.
 Na prévia, REUSAR_MP4=AUTO acompanha o primeiro MP4 da fila do Drive.
 Esta versão é exclusiva do PhoneGrid. Não misture com a integração da Meta.
 

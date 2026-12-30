@@ -1,6 +1,20 @@
-# Meme Piloto 3.2.3 • Railway + PhoneGrid • 19h de Brasília
+# Meme Piloto 3.2.9 • Railway + PhoneGrid • 19h de Brasília
 
-**Atualização da V3.2.2 para a V3.2.3** — Aplique `MODO=pausa` e `AUTORIZAR=NAO`, atualize `main.py` e `instagram.py` e siga [PREVIA-PHONEGRID.txt](PREVIA-PHONEGRID.txt). A prévia confere a tela de Editar capa, reconhece variações de texto e verifica a abertura de Recentes. Sem rótulo, exige um único botão largo no rodapé, título de Editar capa e opção de recorte, além de duas leituras estáveis. Essa última alternativa só vale na prévia. A seleção da primeira foto é por posição. O programa não compara a imagem com uma foto de referência. A validação desta edição usou telas simuladas.
+**Atualização para a V3.2.9** — Se usa a V3.2.8, V3.2.7, V3.2.6, V3.2.5 ou V3.2.3, aplique `MODO=pausa` e `AUTORIZAR=NAO`, substitua `main.py` e `instagram.py` juntos e siga [PREVIA-PHONEGRID.txt](PREVIA-PHONEGRID.txt). Mantenha a legenda que já existe no Railway. O caminho por Downloads com `CAPA=PRIMEIRA` usa `ORDEM_REEL=CAPA_PRIMEIRO` por padrão. A opção `LEGENDA_PRIMEIRO` conserva a ordem antiga.
+
+**Confirmação da capa e da legenda** — O Android pode informar que a barra superior aceita cliques. A V3.2.7 podia interpretar essa barra como uma segunda ação sobre o visto. A V3.2.9 confere na hierarquia se a barra contém o título e o botão de confirmação identificado, ativo e clicável. O ponto vem da tela atual. Um botão independente no mesmo ponto continua bloqueando o toque. A regra vale para os dois vistos do fluxo de capa primeiro. O controle de Compartilhar permanece separado.
+
+**Correção do rodapé** — A V3.2.6 podia interromper a edição da capa com “Controle incompatível sobre Compartilhar”. O programa agora reconhece o formulário pela posição dos dois botões e valida o toque da etapa atual. Ao terminar a prévia, avisa se ainda há um obstáculo sobre Compartilhar. Nesse caso mantenha a publicação desativada. O modo de publicação avulsa exige outra leitura válida imediatamente antes de registrar a tentativa. Quando um controle bloqueia a edição, as linhas `Mapa |` descrevem a estrutura já lida sem imprimir a legenda nem o XML.
+
+**Legenda no formulário de Novo reel** — O Android pode continuar mostrando Editar capa, Salvar rascunho e Compartilhar enquanto o campo está aberto. Nesse caso, a V3.2.9 exige a legenda completa no campo de edição e um visto identificado acima dele. Após um único toque, verifica se a edição terminou e se a legenda continua correta. Se o visto persistir, relê a tela uma vez e bloqueia a publicação se a dúvida continuar.
+
+Se o rodapé aceitar cliques, a verificação procura dois botões ativos, separados e alinhados, cada um com seu próprio rótulo interno. A prévia continua sem tocar no rodapé. A publicação avulsa mantém a autorização de perfil, a leitura final independente e o registro de tentativa antes do toque.
+
+Para reproduzir os cenários sem ligar o telefone, use `python -m unittest -v test_legenda329 test_visto328 test_rodape327` com Python 3.12 e Pillow instalados. As telas são sintéticas. O teste da capa usa o mapa de 45 elementos da V3.2.7. O da legenda reproduz o mapa de 108 elementos da V3.2.8. Os logs não incluem o XML completo do aparelho.
+
+**Recuperação da leitura no Android** — Quando o UIAutomator não obtém a raiz da janela ativa durante a criação por Downloads, o programa dá tempo à transição e verifica o foco. Se a segunda leitura indicar o mesmo problema, tenta uma vez `uiautomator dump --windows`. Quando o aparelho devolve várias janelas, exige uma única janela ativa e focada do Instagram na tela principal. Filtra os controles das demais janelas no aparelho. O método depende da versão do Android e pode consumir tempo extra. A recuperação só lê a interface e não intervém na conferência final de publicação.
+
+Na gravação, a capa vem primeiro. Há dois vistos no alto à direita. Um confirma a capa e o outro confirma o texto, ainda na tela “Novo reel”. Após o segundo visto, a capa pode sair de vista. O programa reconhece a posição rolada apenas depois do retorno da edição da capa na mesma sessão. A verificação da legenda completa e do rodapé permanece obrigatória. Os testes usam telas simuladas. A aprovação da prévia não publica o Reel.
 
 **Prévia com AUTO** — Em `MODO=previa` com `REUSAR_MP4=AUTO`, o primeiro vídeo disponível no Drive determina o nome em Downloads. A prévia confere a soma completa antes de abrir o arquivo pelo título exato. Ela envia o MP4 somente se confirmar a ausência da cópia com esse nome, sem apagar cópias antigas. O nome fixo continua válido para conferir um arquivo específico. O modo AUTO não publica e não altera a fila.
 
@@ -8,7 +22,7 @@
 
 Esta versão experimental usa o Android do PhoneGrid e uma conta pessoal já conectada. A IA é opcional e vem desligada. Ela pode auxiliar a navegação na prévia e na publicação avulsa. A confirmação de Compartilhar fica no código local. O piloto funciona sem a API da Meta. O computador só participa da configuração inicial. O Instagram pode restringir automações não autorizadas. Verifique os termos antes do uso. O caminho pelo player ainda precisa ser validado no seu aparelho. O adaptador depende dos botões e das permissões do app e pode precisar de ajustes.
 
-**Atualização da V3.1** — Mantenha em pausa ao atualizar. O fluxo de Downloads reconhece campos personalizados e verifica a janela do Instagram antes de digitar. A legenda precisa ser lida por inteiro antes de abrir a capa. Uma resposta perdida não repete a digitação. Veja [04-REEL.txt](04-REEL.txt). A validação foi feita com telas e teclado simulados. Esta edição continua dependente da interface Android.
+**Atualização da V3.1** — Mantenha em pausa ao atualizar. O fluxo de Downloads reconhece campos personalizados e verifica a janela do Instagram antes de digitar. O programa confere a legenda por inteiro antes da publicação. Uma resposta perdida não repete a digitação. Veja [04-REEL.txt](04-REEL.txt). A validação foi feita com telas e teclado simulados. Esta edição continua dependente da interface Android.
 
 **Atualização da V3.0** — Consulte [04-REEL.txt](04-REEL.txt). A V3.1 verifica quando “Avançar” é identificado duas vezes no mesmo lugar. A prévia continua sem publicar. O modo `publicar_reel` é uma autorização separada para uma única execução com o MP4 verificado, a primeira foto de Recentes e a legenda escolhida. A próxima execução pode publicar imediatamente. Esta rota mantém os arquivos no aparelho e no Drive.
 
@@ -86,8 +100,8 @@ Para atualizar da V2.13, use `MODO=pausa` e atualize juntos `Dockerfile`, `servi
 
 ```dotenv
 MODO=previa
-TESTE_ID=previa-local-v30-01
-REUSAR_MP4=meme_b180403edc7ac960.mp4
+TESTE_ID=previa-v329-fixa-01
+REUSAR_MP4=SUBSTITUA_PELO_NOME_VERIFICADO
 DOCUMENTOS_DIRETO=SIM
 VIA_PLAYER=SIM
 VIA_DOWNLOADS=SIM
@@ -114,10 +128,10 @@ Com `VIA_DOWNLOADS=SIM`, o piloto procura o nome completo do MP4 no app Arquivos
 1. Depois de conferir o perfil e abrir o MP4, o piloto tenta pausar o vídeo no Gallery3D. Se os controles estiverem ocultos, procura o centro do vídeo e confere se MovieActivity continua em foco. Envia um toque, pede a pausa e captura os controles na mesma chamada ao Android. Uma nova leitura da mesma etapa não repete o toque.
 2. O piloto procura um atalho identificado como Reels. Se não houver, abre o menu e procura Reels na lista de destinos do Android ou junto de Feed ou Stories. Pode expandir “Ver tudo” uma vez. Se a lista nativa permitir rolagem, pode rolar uma vez dentro dela. Se a leitura ainda mostrar o player, relê a tela uma vez sem repetir o toque.
 3. Se aparecer o feed, o piloto volta ao mesmo MP4 pelo player uma vez e procura novamente o atalho ou o menu. Se cair no feed pela segunda vez, o teste para. A aba Reels do feed não serve para compartilhar o MP4.
-4. No editor, o piloto usa as ferramentas visíveis para reconhecer a tela e toca uma única vez em “Avançar”. Não toca em “Editar vídeo”. Se já estiver em “Novo reel”, segue para a legenda.
-5. O piloto confere o conteúdo do campo “Escreva uma legenda e adicione hashtags...” e preenche a legenda se necessário. Interrompe o teste se houver texto divergente.
-6. Com `CAPA=PRIMEIRA`, abre “Editar capa” e “Adicionar do rolo da câmera”. Em “Recentes”, tenta selecionar a miniatura superior esquerda. Se ela estiver ausente, ambígua ou marcada como vídeo ou câmera, o teste para. A foto é escolhida por posição. Uma imagem adicionada mais tarde pode ocupar esse lugar. O piloto não compara o conteúdo da imagem com o print.
-7. Se o editor da capa permanecer aberto, o piloto tenta confirmar pelo botão de conclusão. Ao voltar para “Novo reel”, confere a legenda e localiza “Compartilhar” sem tocá-lo. Confira visualmente a imagem e o recorte durante a prévia. O retorno à tela não garante que o Instagram aplicou a imagem esperada.
+4. No editor, o piloto identifica as ferramentas e toca em “Avançar” uma vez. Não usa “Editar vídeo”.
+5. Com Downloads e `CAPA=PRIMEIRA`, confirma que a legenda está vazia. Toca em “Editar capa” e “Adicionar do rolo da câmera”. Em “Recentes”, seleciona a primeira miniatura no alto à esquerda. Se a seleção for ambígua, ou o primeiro item estiver marcado como vídeo ou câmera, o teste para. A escolha é pela posição. O piloto não compara o conteúdo da foto com uma referência.
+6. Confirma no visto superior direito em “Editar capa”. Depois de voltar a “Novo reel”, abre “Escreva uma legenda e adicione hashtags…”. Digita o texto simples uma vez e o confere antes de tocar no visto da legenda no alto à direita. O título pode continuar “Novo reel”.
+7. Confere a legenda de novo e verifica os botões “Salvar rascunho” e “Compartilhar”. A prévia não toca em “Compartilhar”. O recorte e a imagem precisam de conferência visual. O Instagram pode manter a edição.
 
 `CAPA=PRIMEIRA` funciona em prévia e publicação avulsa com `LIMPAR=NAO`. A imagem permanece no aparelho e não é preciso criar `Capa.png` no Drive. A opção anterior `CAPA=SIM` continua destinada a uma capa do Drive identificada pelo nome.
 
@@ -196,7 +210,7 @@ Para testar um novo arquivo via Downloads, siga [PREVIA-PHONEGRID.txt](PREVIA-PH
 | telefone | A consulta reconhece o aparelho desligado. Não precisa do Google. |
 | diagnostico | Confere o primeiro MP4 e as opções de legenda e capa sem ligar o celular. |
 | galeria | Liga, envia o material e procura o arquivo na galeria. |
-| previa | Confere a legenda, seleciona a capa se habilitada e volta a conferir a legenda. Para antes de Compartilhar. |
+| previa | Prepara a capa e a legenda. Para antes de Compartilhar. |
 | publicar_reel | **Publicação real avulsa** do mesmo MP4 em Downloads com a primeira capa. Exige autorização e um TESTE_ID novo. |
 | publicar | Publicação agendada pelo MediaStore. |
 | revisar | Lista referências e estados registrados no volume depois que a fila foi iniciada. |

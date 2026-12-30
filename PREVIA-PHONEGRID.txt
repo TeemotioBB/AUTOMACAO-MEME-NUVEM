@@ -1,75 +1,147 @@
-PHONEGRID 3.2.3 • PRÉVIA DO PRIMEIRO MP4 DA FILA SEM PUBLICAR
+PHONEGRID V3.2.9 • CAPA PRIMEIRO, DEPOIS LEGENDA • TESTE SEM PUBLICAR
 
-1. No Railway, deixe MODO=pausa e AUTORIZAR=NAO enquanto atualiza.
-   Preserve o volume /data e as variáveis privadas. Se alguma chave já
-   foi compartilhada, substitua-a antes de continuar.
+1. Atualização no Railway
 
-2. Extraia o ZIP completo e mantenha o Dockerfile e railway.toml na raiz.
-   Quem já usa a V3.2.2 precisa atualizar apenas main.py e instagram.py.
-   Se estiver na V3.2.1, atualize também services.py.
-   Não misture arquivos do projeto da Meta. Aguarde a implantação em pausa.
+Deixe MODO=pausa e AUTORIZAR=NAO durante a troca. Preserve o volume /data.
+Na V3.2.8, V3.2.7, V3.2.6, V3.2.5 ou V3.2.3, substitua somente main.py e instagram.py na raiz
+do repositório privado. Aguarde a implantação dos dois arquivos em pausa.
+Se preferir o pacote completo, mantenha Dockerfile e railway.toml na raiz.
 
-3. Confira se quer testar o primeiro MP4 disponível da pasta do Drive.
-   É o mais antigo por data de criação que ainda não consta na fila local.
-   Confira a legenda LEGENDA_REEL, a primeira foto em Recentes, o perfil
-   conectado e a proxy no PhoneGrid. Deixe o aparelho desligado.
-   O programa não confere o IP de saída nem bloqueia uma queda da proxy.
+Na cópia enviada, os arquivos download e download (1) têm o mesmo conteúdo
+de .dockerignore e .gitignore. O pacote completo restaura os nomes corretos.
+Não envie credenciais, cliente.json, .env ou o banco da fila ao repositório.
+Substitua chaves ou tokens que tenham sido compartilhados.
 
-4. Mantenha as demais variáveis do Railway. Quando quiser fazer o teste,
-   aplique estes valores juntos. A prévia pode consumir saldo do PhoneGrid
-   e recursos do Railway. Não há chamada à OpenAI com estas opções.
+2. Uma prévia
+
+Mantenha sua LEGENDA_REEL no Railway, o PERFIL e as configurações privadas
+de Drive e PhoneGrid. Confira se a primeira FOTO, em cima à esquerda de
+Recentes, é a capa desejada. A escolha é pela posição. O robô não compara
+a imagem com a gravação. Deixe o aparelho desligado e a conta conectada.
+
+Se já usa AUTO, confira os valores abaixo e aplique em conjunto.
+Use um TESTE_ID que ainda não tenha sido usado no volume.
 
 MODO=previa
-TESTE_ID=previa-v323-01
-REUSAR_MP4=AUTO
 AUTORIZAR=NAO
-LIMPAR=NAO
-IA_VISAO=NAO
-IA_TELA=NAO
+TESTE_ID=previa-v329-01
+ORDEM_REEL=CAPA_PRIMEIRO
+REUSAR_MP4=AUTO
 CAPA=PRIMEIRA
 VIA_DOWNLOADS=SIM
 VIA_PLAYER=SIM
 DOCUMENTOS_DIRETO=SIM
+LIMPAR=NAO
+IA_VISAO=NAO
+IA_TELA=NAO
 
-5. Se o serviço agendado não iniciar com a implantação, execute uma vez.
-   O volume guarda o TESTE_ID para evitar repetições. Procure no log
-   “V3.2.3”, “AUTO | MP4 verificado em Downloads”, “Prévia validada”
-   e “Desligamento confirmado”. Depois volte a MODO=pausa. Se não houver
-   confirmação de desligamento, confira o aparelho no PhoneGrid.
+Se o serviço agendado não começar com o deploy, use Run Now uma vez.
+O teste usa recursos do Railway e saldo do PhoneGrid. Com os valores acima
+não há chamada à OpenAI. O programa não verifica o IP de saída da proxy.
 
-CAPA NA V3.2.3
+3. Os vistos da capa e da legenda
 
-Com a V3.2.2 já configurada, mantenha REUSAR_MP4=AUTO. Depois de subir os
-arquivos em pausa, volte a MODO=previa e use o novo TESTE_ID acima.
-Se o primeiro vídeo da fila e sua cópia ainda forem os mesmos, o aparelho
-deve exibir “Cópia da fila conferida. Sem novo envio.”.
+Na V3.2.8 o robô podia parar depois de digitar a legenda porque o Android
+ainda mostrava Editar capa e Compartilhar. A V3.2.9 identifica o campo
+de edição e exige o texto completo, inclusive a referência, e o visto
+acima do campo. Os dois botões do rodapé podem continuar visíveis.
 
-Depois de conferir a legenda, o programa procura o botão do rolo da câmera
-pelo rótulo ou identificador do Android. Se o botão estiver sem texto, a
-prévia só admite o controle largo no rodapé quando o título e a opção de
-recorte estiverem presentes e o controle permanecer na mesma posição em
-duas leituras. Se Novo reel continuar na tela, o programa pode tentar
-Editar capa uma segunda vez após conferir a legenda e o botão de novo.
+Depois do visto, se a tela ainda mostrar o controle de confirmação, o
+programa faz outra leitura sem redigitar, repetir o toque ou compartilhar.
+Se a edição continuar aberta ou o texto mudar, a publicação fica bloqueada.
 
-O programa procura a primeira foto no alto à esquerda de Recentes pela
-posição. Confira a ordem das fotos antes de executar. Se o álbum estiver
-incorreto, ou o primeiro item indicar câmera ou vídeo, a seleção para.
-Se a prévia falhar, guarde as linhas desde “Capa |” até o desligamento.
-Não cole variáveis, chaves ou tokens. O teste não precisa de novas imagens.
+A V3.2.7 podia parar após escolher a primeira foto porque a barra do título
+também aceitava cliques. A V3.2.9 confere se a barra contém tanto o título
+quanto o botão de confirmação. Nessa situação, o botão deve estar ativo,
+ser clicável e ter nome ou identificador de confirmação. O toque usa as
+medidas atuais. O mesmo cuidado vale para o segundo visto, após a legenda.
 
-O QUE MUDA COM AUTO
+Se o log mostrar “visto bloqueado”, guarde a linha com o motivo e o mapa.
+Um segundo botão independente sobre o visto impede o toque.
 
-O nome em Downloads agora depende do conteúdo do MP4 selecionado. Na primeira
-vez, o programa pode enviar uma nova cópia mesmo se existir outra com nome
-antigo. As anteriores ficam no aparelho. Se a cópia calculada já estiver
-correta, o robô a reutiliza. Se houver conteúdo diferente no mesmo nome,
-erro de leitura ou resposta incerta, ele para sem substituir o arquivo.
+O rodapé de Novo reel
 
-A prévia valida o MP4 pelo conteúdo, abre o título exato em Downloads e
-tenta preparar a legenda e a capa. Ela para antes de Compartilhar e não
-marca o vídeo como publicado. Para outro teste, use outro TESTE_ID.
-A prévia não avança a fila sozinha. AUTO não autoriza publicação.
+Na V3.2.6 a leitura podia parar em “Controle incompatível sobre Compartilhar”
+antes do primeiro toque em Editar capa. Agora os dois rótulos do rodapé
+identificam o formulário mesmo quando Compartilhar ainda está indisponível.
+O programa confere os pontos onde vai tocar na capa e na legenda.
 
-Se preferir conferir somente uma cópia fixa, use em REUSAR_MP4 o nome
-Android exato do vídeo da vez. Ele deve corresponder ao primeiro MP4 da fila.
-Não renomeie o arquivo antigo para tentar fazê-lo passar na conferência.
+No fim da prévia, o programa analisa a última leitura sem tocar no rodapé.
+Um agrupador sem ação que contém os dois botões pode fazer parte da tela.
+Se o próprio grupo aceitar cliques, o programa procura dois botões ativos
+e separados, cada um contendo o texto correspondente.
+Se aparecer “Compartilhar indisponível” ou “Publicação bloqueada”, mantenha
+AUTORIZAR=NAO. A prévia pode ter concluído a capa e a legenda mesmo assim.
+As linhas “Mapa |” usam apenas a leitura já recebida. Mostram posições e
+tipos de conflito sem enviar fotos ou imprimir textos livres da conta.
+
+Como funciona a recuperação de uma leitura vazia
+
+Depois de Avançar, o Android pode ficar sem uma árvore de controles
+acessível. A mensagem “janela sem raiz acessível” se refere a essa leitura.
+Não é necessário ativar acesso root, reinstalar o Instagram ou reenviar o MP4.
+
+Na criação do Reel por Downloads, se a primeira leitura falhar assim, o
+robô espera quatro segundos e confere o foco antes e depois da segunda.
+Se a segunda indicar ausência de raiz, tenta uma leitura alternativa
+uma vez nessa etapa, usando uiautomator dump --windows. Essa opção depende
+da versão do Android. A tentativa extra pode consumir mais tempo de aparelho.
+
+O comando filtra os controles de outras janelas no próprio Android.
+Se o sistema ignorar a opção e devolver só a janela ativa, também exige
+os controles do Instagram. A recuperação não repete Avançar, não digita e
+não toca em botões. O fluxo normal só continua após as verificações de tela.
+A última conferência antes de uma publicação real não usa essa alternativa.
+
+Quando a alternativa funcionar após Avançar, procure a linha
+“Tela | Novo reel | leitura recuperada”. Se a leitura normal funcionar,
+essa linha não aparece. Se o teste parar, guarde o trecho do log a partir
+de “Avançar tocado” até o desligamento. Não envie as variáveis privadas.
+Não repita várias vezes o mesmo teste pago se o erro continuar.
+
+4. O que deve acontecer
+
+O primeiro MP4 disponível da fila do Drive determina o arquivo Android.
+Se a cópia de Downloads já estiver íntegra, o robô a reutiliza. Se confirmar
+a ausência, transfere o MP4. Uma leitura incerta não autoriza sobrescrever.
+Ele confere o perfil, abre o arquivo pelo título e escolhe Reels no player.
+
+No Instagram, o robô toca em Avançar. Na tela Novo reel, verifica que a
+legenda está vazia antes de abrir Editar capa. Em Adicionar do rolo da
+câmera, escolhe a primeira foto em Recentes, confirma no visto superior
+direito e aguarda o retorno a Novo reel. O teclado só abre depois disso.
+
+O texto da variável LEGENDA_REEL tem prioridade sobre a descrição do Drive.
+HASHTAGS e uma referência como M1234567890 são acrescentadas ao texto
+público. Use letras sem acentos, números, espaços e os sinais ._#!?,- .
+O limite total é 300 caracteres. A gravação orienta os gestos. O programa
+não copia o texto em japonês. O teste para antes de ligar o aparelho se
+a legenda tiver apenas a referência ou não puder ser digitada pelo Android.
+
+O programa confere o texto inteiro antes de tocar no segundo visto azul,
+agora na barra de Novo reel. Confere o texto novamente após o retorno do
+rodapé. Se a tela ficou rolada, a miniatura da capa pode sair de vista.
+A checagem exige que o fluxo de capa tenha sido concluído na mesma sessão
+e que o formulário e os botões Salvar rascunho e Compartilhar estejam lá.
+
+5. O que conferir nos logs
+
+V3.2.9 | Iniciando sessão do PhoneGrid. Modo previa
+Instagram | Novo reel. Capa antes da legenda.
+Capa | primeira miniatura de Recentes selecionada.
+Capa | visto acionado uma vez. Conferindo o retorno a Novo reel.
+Capa | retorno a Novo reel confirmado. Abrindo a legenda.
+Legenda | texto conferido e visto acionado uma vez.
+Legenda | texto completo confirmado em Novo reel.
+Prévia validada. Não foi tocado Compartilhar.
+Desligamento confirmado. envStatus 2
+
+O modo previa não aciona Compartilhar, não publica, não move o arquivo
+e não marca o vídeo como publicado. O Instagram pode preservar a edição.
+Se a etapa falhar, guarde as linhas desde “Instagram | Novo reel” até o
+desligamento, sem chaves ou variáveis. Confira o aparelho se o desligamento
+não for confirmado. Ao terminar, volte a MODO=pausa e AUTORIZAR=NAO.
+
+Uma nova prévia exige outro TESTE_ID. Não apague a fila para repetir.
+A publicação real é uma configuração separada, explicada em 04-REEL.txt.
+Esta versão foi testada com telas simuladas, sem acesso ao aparelho real.
