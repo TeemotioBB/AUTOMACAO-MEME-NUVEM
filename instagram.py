@@ -1223,51 +1223,100 @@ def _footer_samples(width,left,right):
 
 
 # Leitor Android incluído neste arquivo para dispensar alterações
-# no Dockerfile. Rodape.java é compilado em classes.dex e compactado em rodape.jar.
-# O auxiliar usa apenas UiAutomatorTestCase/UiDevice para ler a janela do Instagram
-# e amostrar cores. Não há API de gesto, rede, publicação ou acesso à legenda.
-_FOOTER_SHA256='a24427a5a85a07e648b3aef0c8a97afbdedf7f31f26212c0ae8779f3b61514e5'
+# no Dockerfile. Rodape.java e Camadas.java são compilados em classes.dex.
+# A leitura de camadas só é feita se takeScreenshot devolver false e se o XML
+# identificar uma barra comum. O leitor não executa ações ou envia imagens.
+_FOOTER_SHA256='8524b7ad3cf6023bb94259d888f9a447a54937587dbc358b02aec1c40c1d69dd'
 _FOOTER_JAR=(
-    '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'
+    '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'
+    'AAEAAQA5AAAAkhIAAAAA'
 )
 
 
-def _native_footer_command(tag,width,positions):
+def _native_footer_command(tag,width,positions,boxes=None):
     """Um processo de leitura, limitado no próprio Android antes do prazo HTTP."""
     check(re.fullmatch(r'mpcolors_[a-f0-9]{20}',tag) and type(width) is int and 240<=width<=4096
           and 0<len(positions)<=80 and all(type(i) is int and 0<=i<4096*width for i in positions)
           and list(positions)==sorted(set(positions)),'Parâmetros do rodapé inválidos.')
     points=','.join(str(pos-last) for pos,last in zip(positions,[-1]+list(positions[:-1])))
+    extra=''
+    if boxes is not None:
+        check(len(boxes)==6 and all(len(box)==4 and all(type(i) is int for i in box)
+              and 0<=box[0]<box[2]<=width and 0<=box[1]<box[3]<=4096 for box in boxes),
+              'Limites inválidos na conferência da barra.')
+        extra=' -e boxes '+','.join(str(i) for box in boxes for i in box)
     return (
         f'umask 077; cd /data/local/tmp/{tag} || {{ echo MPPATH; exit 0; }}; '
         f'ig() ( {visao.FOCUS} ); fail() {{ echo "$1"; exit 0; }}; '
@@ -1278,32 +1327,33 @@ def _native_footer_command(tag,width,positions):
         'limit=""; if test -x /system/bin/timeout; then limit="/system/bin/timeout -s KILL 15"; fi; '
         'ig || fail MPFOCUS; '
         'msg=$($limit uiautomator runtest "$PWD/rodape.jar" -c br.piloto.Rodape#testCores '
-        f'-e outputFormat simple -e tag {tag} -e width {width} -e pixels {points} 2>&1); rc=$?; '
+        f'-e outputFormat simple -e tag {tag} -e width {width} -e pixels {points}{extra} 2>&1); rc=$?; '
         'ig || fail MPFOCUS; '
         'case "$msg" in *SecurityException*|*"Permission denied"*) fail MPDENIED;; '
         '*ClassNotFoundException*|*NoClassDefFoundError*) fail MPNATIVE;; esac; '
         'case "$rc" in 0) ;; 124|137|143) fail MPTIME;; *) fail MPRUN;; esac; '
-        'printf "%s\\n" "$msg" | grep -E "^(MP[A-Z]+|MPF7:[a-f0-9]+:END)[[:space:]]*$" || echo MPOUTPUT'
+        'printf "%s\\n" "$msg" | grep -E "^(MP[A-Z]+|MPF7:[a-f0-9]+:END|MPZ9:[0-9]+:[0-9]+:END)[[:space:]]*$" || echo MPOUTPUT'
     )
 
 
-def _native_footer(shell,width,ordered):
-    """A imagem fica no Android. O retorno tem apenas amostras ou um código fixo."""
+def _native_footer(shell,width,ordered,boxes=None):
+    """Só saem do Android as amostras, a ordem de duas camadas ou um código de falha."""
     import hashlib
     from colar import _send
     jar=base64.b64decode(_FOOTER_JAR,validate=True)
     if hashlib.sha256(jar).hexdigest()!=_FOOTER_SHA256: return 'MPJAR'
     tag='mpcolors_'+secrets.token_hex(10)
     folder='/data/local/tmp/'+tag
-    print('Rodapé | leitura nativa 08 | preparando auxiliar no Android.',flush=True)
-    cmd=_native_footer_command(tag,width,ordered)
+    print('Rodapé | leitura nativa 09 | preparando auxiliar no Android.',flush=True)
+    cmd=_native_footer_command(tag,width,ordered,boxes)
     if shell(f'umask 077; mkdir {folder} && echo MPDIR')!='MPDIR':
         return 'MPPATH'
     stage='transferência do leitor'
     try:
         _send(shell,folder+'/rodape.jar',jar)
         stage='UI Automator'
-        print('Rodapé | UI Automator | conferindo as cores sem tocar.',flush=True)
+        print('Rodapé | UI Automator | conferindo as cores'+
+              (' ou a ordem das camadas' if boxes else '')+' sem tocar.',flush=True)
         reply=shell(cmd)
     except (ValueError,TypeError,OSError,RuntimeError):
         print('Rodapé | interrupção na etapa',stage,flush=True)
@@ -1372,21 +1422,25 @@ def _footer_error(exc):
     return 'resposta ilegível do PhoneGrid na leitura do rodapé'
 
 
-def _check_footer_colors(shell,geometry):
+def _check_footer_colors(shell,geometry,*,layers=None):
     width,left,right=geometry
+    boxes=(*left,*right,*layers) if layers is not None else None
     offsets=_footer_samples(width,left,right)
     ordered=sorted(set(offsets))
     start=time.monotonic()
     try:
-        reply=_native_footer(shell,width,ordered)
+        reply=_native_footer(shell,width,ordered,boxes)
         # Só a ausência do executor permite a outra leitura. Nunca repita
         # depois de timeout, acesso negado, foco perdido ou amostras inválidas.
         if reply=='MPNATIVE':
+            boxes=None
             print('Rodapé | executor nativo indisponível. Leitura alternativa limitada.',flush=True)
             reply=shell(_footer_command(width,offsets))
     except (ValueError,TypeError,OSError,RuntimeError) as exc:
         return _footer_error(exc)+f' | {time.monotonic()-start:.1f} s'
     if not isinstance(reply,str): return 'resposta ausente na leitura do rodapé'
+    if boxes is not None and reply.startswith('MPZ'):
+        return _check_layer_result(reply)
     errors={'MPPATH':'pasta temporária indisponível','MPJAR':'integridade do leitor não confirmada',
             'MPFOCUS':'Instagram perdeu o foco','MPTIME':'leitor nativo interrompido ou prazo de 15 s esgotado',
             'MPRUN':'executor do Android interrompido','MPNOCAP':'captura nativa não disponível',
@@ -1414,6 +1468,25 @@ def _check_footer_colors(shell,geometry):
     if sum(max(p)<145 for p in text_left)<3 or sum(min(p)>195 for p in text_right)<3:
         return 'contraste dos dois rótulos não confirmado'
     print('Rodapé | botões confirmados por estrutura e cor. Linha da lista identificada.',flush=True)
+    return None
+
+
+def _check_layer_result(reply):
+    """Sem imagem, exija confirmação nativa dos controles e duas ordens distintas."""
+    messages={'MPZROOT':'janela ativa não encontrada','MPZTREE':'leitura incompleta da tela',
+              'MPZBLOCK':'controle incompatível na barra','MPZEXTRA':'outra ação sobre os botões',
+              'MPZDUP':'controle repetido','MPZACTION':'botão sem ação de clique',
+              'MPZBAR':'barra mudou de posição','MPZBUTTON':'posição dos botões mudou',
+              'MPZROW':'linha da lista mudou','MPZLABEL':'rótulos não confirmados',
+              'MPZLIST':'lista não confirmada','MPZPATH':'estrutura da tela mudou',
+              'MPZUNKNOWN':'Android não distinguiu as camadas','MPZABOVE':'lista à frente da barra',
+              'MPZAPI':'Android sem leitura de camadas','MPZREAD':'falha ao consultar as camadas',
+              'MPZSAMPLE':'posições incompletas'}
+    if reply in messages: return 'sem captura | '+messages[reply]+' | '+reply
+    pair=re.fullmatch(r'MPZ9:([1-9][0-9]{0,5}):([1-9][0-9]{0,5}):END',reply)
+    if not pair or int(pair[1])>=int(pair[2]): return 'ordem das camadas não confirmada'
+    print('Rodapé | sem captura | botões ativos e barra à frente da lista confirmados pelo Android.'
+          ' | lista',pair[1],'| barra',pair[2],flush=True)
     return None
 
 
@@ -1456,6 +1529,7 @@ def share_obstacle(nodes,button,draft,*,shell=None):
     x,y=center(button)
     grouped=False
     geometry=None
+    layers=None
     verified=set()
     boxes=visible_boxes(nodes)
     if shell is not None:
@@ -1468,6 +1542,9 @@ def share_obstacle(nodes,button,draft,*,shell=None):
             result=_settings_row(nodes,rows[0],button,draft)
             if result is not None:
                 geometry,verified=result
+                common=[n for n in verified if contains_control(n,button) and contains_control(n,draft)]
+                if len(common)==1:
+                    layers=(bounds(common[0]),bounds(rows[0]))
     for n,(l,t,r,b) in boxes:
         if not (l<=x<r and t<=y<b) or n in verified: continue
         if n.get('enabled')!='true': return 'elemento desativado'
@@ -1488,8 +1565,8 @@ def share_obstacle(nodes,button,draft,*,shell=None):
                     preview_conflict(nodes,n,button,draft)
                 return 'outro controle clicável'
     if geometry is not None:
-        print('Rodapé | Rascunho e Compartilhar identificados separadamente. Conferindo as cores.',flush=True)
-        return _check_footer_colors(shell,geometry)
+        print('Rodapé | Rascunho e Compartilhar identificados separadamente.',flush=True)
+        return _check_footer_colors(shell,geometry,layers=layers)
     if grouped: print('Rodapé | agrupador comum de Salvar rascunho e Compartilhar identificado.',flush=True)
     return None
 
