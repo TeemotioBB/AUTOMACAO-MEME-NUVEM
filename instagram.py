@@ -1080,6 +1080,84 @@ def _is_list(n):
         'androidx.recyclerview.widget.RecyclerView','androidx.core.widget.NestedScrollView'}
 
 
+def _footer_controls(nodes,left,right):
+    """Confirme cada ação pelo rótulo interno e seu botão. O pai comum pode ser passivo."""
+    def role(n):
+        key=action_id(n)
+        # Em algumas telas o prefixo do ID nomeia o fluxo, não a ação.
+        key=re.sub(r'^(?:clips|reel)_share_(?=(?:save_|draft))','',key)
+        if re.search(r'discard|delete|cancel|remove|close|send|back_button|dismiss|confirm|'
+                     r'buy|purchase|allow|permission|toggle|share_to|direct_message|story|archive|report',key):
+            return 'incompatível'
+        save=bool(re.search(r'(?:^|_)(?:draft|drafts|save)(?:_|$)',key))
+        share=bool(re.search(r'(?:^|_)(?:share|publish|post)(?:_|$)',key))
+        if save and share: return 'ambos'
+        if save: return 'rascunho'
+        if share: return 'compartilhar'
+        return 'neutro'
+
+    def usable(n):
+        return (n.get('enabled')=='true' and not editable(n) and not _is_list(n)
+                and not any(n.get(k)=='true' for k in ('checkable','long-clickable','password'))
+                and n.get('visible-to-user')!='false' and role(n)!='incompatível')
+
+    def control(path,labels,expected):
+        leaf=path[0]
+        if os.getenv('MODO')=='previa':
+            active=[n for n in path if n.get('clickable')=='true']
+            print('Rodapé |',expected,'| clicáveis no caminho',len(active),'|',', '.join(
+                f'{role(n)} {bounds(n)} rótulo={int(bool(cover_words(n)))} ativo={int(usable(n))}'
+                for n in active[:3]),flush=True)
+        matches=[n for n,_ in visible_boxes(nodes) if cover_words(n)&labels]
+        targets=[n for n in matches if n.get('clickable')=='true']
+        # Um rótulo em outra parte da árvore nunca comprova o destino.
+        check(len(targets)==1 and len(matches)==2 and leaf in matches and
+              leaf.get('clickable')!='true','rótulo ou botão ambíguo em '+expected)
+        owner=targets[0]
+        check(owner in path and contains_control(owner,leaf) and same_control([owner,leaf])==[leaf],
+              'rótulo fora do botão em '+expected)
+        for n in (owner,leaf):
+            check(usable(n) and not cover_words(n)-labels and role(n) in ('neutro',expected),
+                  'ação divergente ou desativada em '+expected)
+        check(not any(n is not owner and n.get('clickable')=='true'
+                      for n,_ in visible_boxes(owner.iter('node'))),'outra ação dentro de '+expected)
+        return owner
+
+    a=control(left,DRAFT_LABELS,'rascunho')
+    b=control(right,SHARE_LABELS,'compartilhar')
+    check(bounds(a)[2]<bounds(b)[0],'áreas dos botões misturadas')
+    verified={a,b}
+    # Cada botão pode ter um pai clicável próprio ou ambos podem dividir a barra.
+    # São aceitos somente ancestrais XML com geometria, identidade e ações coerentes.
+    for path,owner,other,expected in ((left,a,b,'rascunho'),(right,b,a,'compartilhar')):
+        wrappers=[n for n in path[1:] if n is not owner and n.get('clickable')=='true']
+        check(len(wrappers)<=1,'várias ações acima do botão de '+expected)
+        for n in wrappers:
+            if n in verified: continue
+            both=n in left and n in right
+            kind=role(n)
+            box=bounds(n)
+            check(usable(n) and not cover_words(n) and contains_control(n,owner)
+                  and (n.get('class','').endswith(('Layout','ViewGroup','View','Button'))
+                       or n.get('class') in PLAYER_LAYOUTS),
+                  'agrupador inválido em '+expected)
+            height=bounds(owner)[3]-bounds(owner)[1]
+            check(box[3]-box[1]<=3*height,'agrupador alto demais em '+expected)
+            if both:
+                check(contains_control(n,other) and (kind=='ambos' or paired_footer(n,right[0],left[0])
+                      or (kind=='compartilhar' and re.search(r'footer|container|button_bar',action_id(n)))),
+                      'ação da barra comum não reconhecida')
+                children={a,b}
+            else:
+                separate=box[2]<=bounds(other)[0] if owner is a else box[0]>=bounds(other)[2]
+                check(separate and kind==expected,'agrupador não corresponde a '+expected)
+                children={owner}
+            active={item for item,_ in visible_boxes(n.iter('node')) if item is not n and item.get('clickable')=='true'}
+            check(active==children,'ação extra dentro do agrupador')
+            verified.add(n)
+    return a,b,verified
+
+
 def _settings_row(nodes,row,button,draft):
     """Só investigue uma linha da lista de opções que cruza os DOIS botões fixos."""
     def reject(reason):
@@ -1091,7 +1169,8 @@ def _settings_row(nodes,row,button,draft):
     if (left[-1] is not right[-1] or left[-1] is not branch[-1] or row in left+right
             or any(_is_list(n) for n in left+right)
             or row.get('class') not in PLAYER_LAYOUTS or row.get('clickable')!='true'
-            or cover_words(row) or COVER_DANGEROUS.search(action_id(row))):
+            or cover_words(row) or COVER_DANGEROUS.search(action_id(row))
+            or re.search(r'draft|discard|delete|cancel|remove|close|send|back_button',player_id(row),re.I)):
         return reject('estrutura diferente de uma linha separada')
     # Uma lista flutuante, mesmo com as mesmas dimensões, não basta.
     if not any(_is_list(n) and n not in left+right and _reel_options(list(n.iter('node'))) for n in branch[1:]):
@@ -1106,12 +1185,10 @@ def _settings_row(nodes,row,button,draft):
                 or COVER_DANGEROUS.search(action_id(n))
                 or any(COVER_DANGEROUS.search(word) for word in cover_words(n))):
             return reject('linha com controle ou ação incompatível')
-    # Exija a hierarquia real de dois botões com rótulos próprios, não apenas retângulos.
-    parent=next((n for n in right if n in left),None)
-    if parent is None or not paired_footer(parent,button,draft):
-        return reject('par de botões do rodapé não confirmado')
-    a,b=sorted((n for n,_ in visible_boxes(parent.iter('node'))
-                if n is not parent and n.get('clickable')=='true'),key=lambda n:bounds(n)[0])
+    try:
+        a,b,verified=_footer_controls(nodes,left,right)
+    except RuntimeError as exc:
+        return reject(str(exc))
     w=max(box[2] for _,box in visible_boxes(nodes))
     x1,y1,x2,y2=bounds(row)
     dl,dt,dr,db=bounds(a)
@@ -1122,7 +1199,14 @@ def _settings_row(nodes,row,button,draft):
             and max(abs(st-dt),abs(sb-db))<=.1*height and min(dr-dl,sr-sl)>.33*w
             and max(sr-sl,dr-dl)<=.52*w and max(sb,db)<=4096):
         return reject('posições da linha e dos botões divergentes')
-    return w, (bounds(a),bounds(draft)), (bounds(b),bounds(button))
+    # Um controle estranho ao par que intercepte qualquer um dos dois centros
+    # impede a conferência por cores, inclusive se estiver fora da barra no XML.
+    for n,(l,t,r,bottom) in visible_boxes(nodes):
+        if n is row or n in verified: continue
+        if n.get('clickable')=='true' or n.get('long-clickable')=='true' or n.get('checkable')=='true':
+            if any(l<=x<r and t<=y<bottom for x,y in (center(draft),center(button))):
+                return reject('outro controle sobre o par de botões')
+    return (w,(bounds(a),bounds(draft)),(bounds(b),bounds(button))),verified|{row}
 
 
 def _footer_samples(width,left,right):
@@ -1226,8 +1310,20 @@ def share_obstacle(nodes,button,draft,*,shell=None):
     x,y=center(button)
     grouped=False
     geometry=None
-    for n,(l,t,r,b) in visible_boxes(nodes):
-        if not (l<=x<r and t<=y<b): continue
+    verified=set()
+    boxes=visible_boxes(nodes)
+    if shell is not None:
+        # Observe a lista antes de avaliar os pais dos botões, em qualquer ordem de leitura.
+        dx,dy=center(draft)
+        rows=[n for n,(l,t,r,b) in boxes if l<=dx<x<r and t<=y<b and t<=dy<b
+              and n.get('clickable')=='true' and n.get('enabled')=='true'
+              and not contains_control(n,button) and not contains_control(n,draft)]
+        if len(rows)==1:
+            result=_settings_row(nodes,rows[0],button,draft)
+            if result is not None:
+                geometry,verified=result
+    for n,(l,t,r,b) in boxes:
+        if not (l<=x<r and t<=y<b) or n in verified: continue
         if n.get('enabled')!='true': return 'elemento desativado'
         if passive_layout(n,button,draft) or paired_footer(n,button,draft):
             grouped=grouped or contains_control(n,draft)
@@ -1242,14 +1338,11 @@ def share_obstacle(nodes,button,draft,*,shell=None):
             # O texto pode estar dentro do botão. Um irmão sobreposto não é seu pai.
             if not (contains_control(n,button) and not contains_control(n,draft)
                     and (words or re.search(r'(?:^|_)(?:share|publish|post)(?:_button)?$',player_id(n),re.I))):
-                # Não ignore outras sobreposições. Termine a análise antes de ler as cores.
-                if shell is not None and geometry is None:
-                    geometry=_settings_row(nodes,n,button,draft)
-                    if geometry is not None: continue
                 if os.getenv('MODO')=='previa':
                     preview_conflict(nodes,n,button,draft)
                 return 'outro controle clicável'
     if geometry is not None:
+        print('Rodapé | Rascunho e Compartilhar identificados separadamente. Conferindo as cores.',flush=True)
         return _check_footer_colors(shell,geometry)
     if grouped: print('Rodapé | agrupador comum de Salvar rascunho e Compartilhar identificado.',flush=True)
     return None
