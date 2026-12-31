@@ -1062,6 +1062,48 @@ def paired_footer(row,button,draft):
         bounds(row)[3]-bounds(row)[1]<=3*max(v-y,b-t))
 
 
+def preview_conflict(nodes,obstacle,button,draft):
+    """Resuma o nó que bloqueou a prévia, sem texto livre, XML, IDs ou novos gestos."""
+    try:
+        # A ordem dos nós na leitura não determina qual camada recebe o toque.
+        parents={child:n for n in nodes for child in n if child.tag=='node'}
+        def path(n):
+            chain=[n]
+            while chain[-1] in parents:
+                chain.append(parents[chain[-1]])
+            return chain
+        branch=path(obstacle)
+        target=path(button)
+        common=next((n for n in branch if n in target),None)
+        relation=('ancestral' if obstacle in target else 'descendente' if button in branch
+                  else 'ramo separado' if common is not None else 'sem ancestral comum visível')
+        scroll_types={'android.widget.ScrollView','android.widget.ListView',
+                      'androidx.recyclerview.widget.RecyclerView','androidx.core.widget.NestedScrollView'}
+        def is_list(n):
+            return n.get('scrollable')=='true' or n.get('class') in scroll_types
+        def family(n):
+            if is_list(n): return 'lista'
+            if n.get('class') in PLAYER_LAYOUTS: return 'layout'
+            if n.get('class','').endswith('Button'): return 'botão'
+            return 'outro'
+        left,top,right,bottom=bounds(obstacle)
+        dx,dy=center(draft)
+        both=left<=dx<right and top<=dy<bottom
+        subtree=visible_boxes(obstacle.iter('node'))
+        print('Conflito | elemento',family(obstacle),bounds(obstacle),'|',relation,
+              '| centros', 'ambos' if both else 'só Compartilhar',
+              '| clicável',int(obstacle.get('clickable')=='true'),
+              '| toque longo',int(obstacle.get('long-clickable')=='true'),flush=True)
+        print('Conflito | lista separada do botão',int(any(is_list(n) for n in branch if n not in target)),
+              '| lista comum',int(any(is_list(n) for n in branch if n in target)),
+              '| contém seletor',int(any(n.get('checkable')=='true' for n,_ in subtree)),
+              '| filhos com rótulo',sum(bool(cover_words(n)) for n,_ in subtree if n is not obstacle),
+              '| id de ação',int(bool(COVER_DANGEROUS.search(action_id(obstacle)))),flush=True)
+    except Exception:
+        # Um diagnóstico incompleto nunca suspende o bloqueio.
+        print('Conflito | detalhes indisponíveis',flush=True)
+
+
 def share_obstacle(nodes,button,draft):
     """Diagnóstico local, também usado como bloqueio obrigatório antes de publicar."""
     if button.get('enabled')!='true' or draft.get('enabled')!='true':
@@ -1084,6 +1126,8 @@ def share_obstacle(nodes,button,draft):
             # O texto pode estar dentro do botão. Um irmão sobreposto não é seu pai.
             if not (contains_control(n,button) and not contains_control(n,draft)
                     and (words or re.search(r'(?:^|_)(?:share|publish|post)(?:_button)?$',player_id(n),re.I))):
+                if os.getenv('MODO')=='previa':
+                    preview_conflict(nodes,n,button,draft)
                 return 'outro controle clicável'
     if grouped: print('Rodapé | agrupador comum de Salvar rascunho e Compartilhar identificado.',flush=True)
     return None
