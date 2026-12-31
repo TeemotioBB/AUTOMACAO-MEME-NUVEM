@@ -15,12 +15,6 @@ def check(ok, msg):
 REEL_MODE='publicar_reel'
 PLAYER_MODES=('previa',REEL_MODE)
 
-def optimize_time():
-    return os.getenv('OTIMIZAR_TEMPO','SIM')=='SIM'
-
-def log_time(stage,started):
-    print(f'Tempo | {stage} | {time.monotonic()-started:.1f} s',flush=True)
-
 def reel_authorization():
     user=env('PERFIL').lower().lstrip('@')
     check(os.getenv('MODO')==REEL_MODE and re.fullmatch('[a-z0-9._]{1,30}',user)
@@ -203,19 +197,12 @@ class Phone:
         if r.get('code')!=0: raise RuntimeError(failure(op,r,data))
         return r.get('data')
     def shell(self,cmd):
-        start=time.monotonic()
-        try:
-            return (self.call('exeCommand',command=cmd) or '').strip()
-        finally:
-            self.commands=getattr(self,'commands',0)+1
-            self.command_time=getattr(self,'command_time',0.0)+time.monotonic()-start
+        return (self.call('exeCommand',command=cmd) or '').strip()
     @contextmanager
     def session(self):
         info=self.call('info')
         check(str(info.get('envStatus'))=='2','Celular ocupado ou estado desconhecido. Esperado envStatus 2')
         started=time.monotonic()
-        self.commands=0
-        self.command_time=0.0
         try:
             self.call('powerOn')
             for _ in range(20):
@@ -224,10 +211,8 @@ class Phone:
                     if self.shell('getprop sys.boot_completed')=='1': break
                 except (RuntimeError,OSError): pass
             else: raise RuntimeError('Android indisponível')
-            log_time('Android pronto',started)
             yield
         finally:
-            stopping=time.monotonic()
             for i in range(3):
                 try:
                     self.call('powerOff')
@@ -237,8 +222,6 @@ class Phone:
                     if i==2: raise RuntimeError('URGENTE confira o desligamento no PhoneGrid')
                     time.sleep(2)
             if os.getenv("MODO") in ("galeria","previa","publicar",REEL_MODE): self.confirm_off()
-            log_time('desligamento',stopping)
-            print(f'Tempo | exeCommand | {self.commands} chamadas | {self.command_time:.1f} s no total',flush=True)
             print("Tempo entre pedido de início e verificação final (s)",round(time.monotonic()-started,1))
     def confirm_off(self):
         for _ in range(5):

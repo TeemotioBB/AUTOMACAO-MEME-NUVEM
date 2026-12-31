@@ -6,10 +6,8 @@ import os
 from pathlib import Path
 import re
 import secrets
-import time
-from urllib.error import HTTPError
 
-from services import check, PLAYER_MODES, optimize_time, log_time
+from services import check, PLAYER_MODES
 from visao import FOCUS
 
 ROOT=Path(__file__).resolve().parent
@@ -65,22 +63,6 @@ def verify_jar():
 def _send(shell,path,raw):
     # O shell recebe apenas Base64. Nenhum trecho da legenda é executado.
     data=base64.b64encode(raw).decode('ascii')
-    if optimize_time() and path.endswith('.jar') and CHUNK<len(data)<=9000:
-        # Só o auxiliar estático. A primeira parte do caminho antigo usa ">"
-        # para substituir até uma escrita cortada. O SHA-256 continua obrigatório
-        # no aparelho antes de executar. Não reenvie em caso de timeout.
-        try:
-            reply=shell(f'umask 077; printf %s {data} | base64 -d > {path} && echo MPWROTE')
-        except HTTPError as exc:
-            if exc.code not in (400,413,414,422):
-                raise RuntimeError('Colagem | Transferência temporária incompleta.') from None
-        except OSError:
-            raise RuntimeError('Colagem | Transferência temporária incompleta.') from None
-        except RuntimeError:
-            pass
-        else:
-            if reply=='MPWROTE': return
-        print('Auxiliar | envio único sem confirmação. Usando blocos pequenos.',flush=True)
     for offset in range(0,len(data),CHUNK):
         cmd=(f'umask 077; printf %s {data[offset:offset+CHUNK]} | base64 -d '
              f'{">" if offset==0 else ">>"} {path} && echo MPWROTE')
@@ -243,7 +225,6 @@ def session(shell,jar,caption):
     if (os.getenv('MODO')=='previa' and os.getenv('LEGENDA_REEL')
             and 'COLAR_LEGENDA' not in os.environ and 'ENTRADA_LEGENDA' not in os.environ):
         method='CAMPO'
-    start=time.monotonic()
     print('Legenda | preparando entrada no Android antes de abrir o vídeo |',method,flush=True)
     check(shell(f'umask 077; mkdir {folder} && echo MPDIR')=='MPDIR',
           'Colagem | Pasta temporária indisponível no aparelho.')
@@ -271,7 +252,6 @@ def session(shell,jar,caption):
             check(ready=='READY',_error(ready,'preparação '+shortcut)+' Instagram não acionado.')
             name='preenchimento direto'
             print('Legenda | entrada direta disponível |',shortcut,flush=True)
-        log_time('preparação da legenda',start)
         attempted=False
 
         def paste(value,point=None):
