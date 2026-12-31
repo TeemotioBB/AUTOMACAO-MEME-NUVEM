@@ -119,6 +119,26 @@ class Drive:
         with urlopen(req,timeout=90) as r: video=r.read(size+1)
         check(len(video)==size and hashlib.md5(video).hexdigest()==f['md5Checksum'],'Conteúdo alterado no Drive')
         return video
+    def validate_folders(self,target):
+        for folder,cap in ((self.folder,'canListChildren'),(target,'canAddChildren')):
+            data=api(self.base+'/'+folder+'?fields=mimeType,trashed,capabilities('+cap+')',token=self.token)
+            check(data.get('mimeType')=='application/vnd.google-apps.folder' and
+                  not data.get('trashed') and data.get('capabilities',{}).get(cap),
+                  'Confira as permissões de Pendentes e A conferir')
+
+    def review(self,file_id,digest,version,target):
+        check(re.fullmatch('[a-zA-Z0-9_-]+',file_id) and target!=self.folder
+              and re.fullmatch('[a-zA-Z0-9_-]+',target),'IDs inválidos')
+        url=self.base+'/'+file_id
+        fresh=api(url+'?fields=md5Checksum,version,parents,trashed,mimeType',token=self.token)
+        check(not fresh['trashed'] and fresh.get('mimeType')=='video/mp4'
+              and fresh.get('md5Checksum')==digest,'MP4 alterado. Movimento suspenso')
+        if fresh.get('parents')==[target]: return
+        check(fresh.get('parents')==[self.folder] and fresh.get('version')==version,
+              'MP4 alterado ou movido. Movimento suspenso')
+        query=urlencode(dict(addParents=target,removeParents=self.folder,fields='parents'))
+        check(api(url+'?'+query,{},self.token,'PATCH')['parents']==[target],'Confira pasta de revisão')
+
     def archive(self,f):
         url=self.base+'/'+f['id']
         fresh=api(url+'?fields=md5Checksum,version,parents,trashed',token=self.token)
@@ -267,9 +287,13 @@ class Phone:
         print('Arquivo recebido e conferido no Android.')
         return self.gallery(name,digest)
 
-    def auto_copy(self,digest):
+    def auto_copy(self,digest,*,scheduled=False):
         """Somente uma confirmação explícita de ausência permite novo envio."""
-        check(auto_preview(),'AUTO exige prévia pelo app Arquivos, sem publicação nem limpeza.')
+        if scheduled:
+            reel_authorization()
+            check(env('REUSAR_MP4')==auto_mp4(digest),'Arquivo da agenda divergente')
+            self.scheduled_name=auto_mp4(digest)
+        else: check(auto_preview(),'AUTO exige prévia pelo app Arquivos, sem publicação nem limpeza.')
         name=auto_mp4(digest)
         self.path='/sdcard/Download/'+name
         out=self.shell('d=/sdcard/Download; f="$d/'+name+'"; '
@@ -368,7 +392,7 @@ class Phone:
         # A capa de Recentes já está no aparelho e não requer transferência.
         no_cover_upload=(os.getenv('CAPA','NAO')=='NAO' or
                    (os.getenv('CAPA')=='PRIMEIRA' and os.getenv('MODO') in PLAYER_MODES))
-        automatic=auto_preview()
+        automatic=auto_preview() or getattr(self,'scheduled_name',None)==name
         if (scan_first or automatic) and os.getenv('DOCUMENTOS_DIRETO')=='SIM':
             expected=auto_mp4(digest) if automatic else os.getenv('REUSAR_MP4','').strip()
             check(kind=='video' and os.getenv('MODO') in PLAYER_MODES and expected==name

@@ -587,6 +587,9 @@ def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False):
     after=('ig || { echo MPERR:CHANGED; exit 0; }; ' if define else '')
     filtered=windows_filter() if windows else ''
     send=f'head -c {BLOCK} "$f.bin"' if chunked else 'cat "$f.bin"'
+    end='echo :MPEND'
+    if chunked and not windows and os.getenv('OTIMIZAR')=='SIM':
+        end=f'if [ "$(wc -c < "$f.bin")" -le {BLOCK} ] && rm -f "$f.bin"; then echo :MPDEL; else echo :MPEND; fi'
     # Alguns clientes de exeCommand só aceitam comandos em uma linha.
     return (
         f'umask 077; f={path}; trap \'{cleanup}\' EXIT; '
@@ -602,7 +605,7 @@ def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False):
         f'else {filtered}if gzip -c < "$f" > "$f.bin" 2>/dev/null; then fmt=G; '
         'else fmt=X; cat "$f" > "$f.bin" || exit 1; fi; '
         'echo "MPUI:$fmt:$(wc -c < "$f.bin"):0:"; '
-        f'{send} | base64; echo :MPEND; fi'
+        f'{send} | base64; {end}; fi'
     )
 
 def unpack_block(raw,index):
@@ -1761,11 +1764,21 @@ class Instagram:
     def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False,
                  *,guarded=False,windows=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
+        inline=chunked and not windows and os.getenv('OTIMIZAR')=='SIM'
+        cleaned=False
+        def read_block(cmd,index):
+            nonlocal cleaned
+            raw=self.shell(cmd)
+            # Mesmo tamanho de resposta. Só dispense a limpeza extra com confirmação.
+            if inline and raw and raw.rstrip().endswith(':MPDEL'):
+                cleaned=True
+                raw=raw.rstrip()[:-6]+':MPEND'
+            return unpack_block(raw,index)
         try:
             cmd=capture_command(path,chunked,detailed=downloads or player or reveal is not None or detail,
                                 guarded=guarded,windows=windows)
             if player and reveal is not None: cmd=reveal_player(*reveal)+cmd
-            fmt,size,data=unpack_block(self.shell(cmd),0)
+            fmt,size,data=read_block(cmd,0)
             if not 0<size<=MAX_XML: raise ScreenError('tamanho de captura inválido')
             if chunked:
                 if size>BLOCK*MAX_BLOCKS: raise ScreenError('captura acima do limite de blocos')
@@ -1775,7 +1788,9 @@ class Instagram:
                     cmd=(f'echo MPUI:{fmt}:{size}:{index}:; '
                          f'dd if={path}.bin bs={BLOCK} skip={index} count=1 2>/dev/null | base64; '
                          'echo :MPEND')
-                    code,total,part=unpack_block(self.shell(cmd),index)
+                    if inline and (index+1)*BLOCK>=size:
+                        cmd=cmd.removesuffix('echo :MPEND')+f'if rm -f {path}.bin; then echo :MPDEL; else echo :MPEND; fi'
+                    code,total,part=read_block(cmd,index)
                     if code!=fmt or total!=size or len(part)!=min(BLOCK,size-index*BLOCK):
                         raise ScreenError('bloco de tela incompleto ou divergente')
                     parts.append(part)
@@ -1785,7 +1800,7 @@ class Instagram:
         except (OSError,RuntimeError):
             raise ScreenError('falha de comunicação com exeCommand') from None
         finally:
-            if chunked:
+            if chunked and not cleaned:
                 try:
                     self.shell(f'rm -f {path}.bin')
                 except (OSError,RuntimeError):

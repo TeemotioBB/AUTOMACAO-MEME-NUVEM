@@ -1,4 +1,6 @@
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import colar
 import visao
 from ajustes import assets,slot
@@ -21,7 +23,7 @@ def reserve(db,mode):
           'Teste reservado para uma única tentativa.')
     return True
 
-def run(db,drive,phone,mode,day):
+def run(db,drive,phone,mode,day,*,selected=None):
     check(mode!='teste_visao','O teste de visão deve rodar isolado do PhoneGrid.')
     configured=os.getenv('REUSAR_MP4','').strip()
     automatic=configured=='AUTO'
@@ -48,9 +50,10 @@ def run(db,drive,phone,mode,day):
         check(mode in PLAYER_MODES and os.getenv('LIMPAR','NAO')=='NAO',
               'CAPA=PRIMEIRA exige previa ou publicar_reel com LIMPAR=NAO')
     db.execute('CREATE TABLE IF NOT EXISTS fila(dia TEXT PRIMARY KEY,arquivo TEXT UNIQUE,md5 TEXT UNIQUE,ref TEXT,estado TEXT)')
-    if db.execute("SELECT 1 FROM fila WHERE dia=? OR estado IN ('preparando','incerto')",(day,)).fetchone():
+    db.execute("CREATE TABLE IF NOT EXISTS revisao(dia TEXT PRIMARY KEY,origem TEXT,destino TEXT,versao TEXT)")
+    if db.execute("SELECT 1 FROM fila WHERE dia=? OR estado='preparando' OR (estado='incerto' AND NOT EXISTS (SELECT 1 FROM revisao WHERE revisao.dia=fila.dia))",(day,)).fetchone():
         print('Pausa. Horário já usado ou publicação para revisar.'); return
-    f=next((f for f in drive.videos() if not db.execute('SELECT 1 FROM fila WHERE arquivo=? OR md5=?',(f['id'],f['md5Checksum'])).fetchone()),None)
+    f=selected or next((f for f in drive.videos() if not db.execute('SELECT 1 FROM fila WHERE arquivo=? OR md5=?',(f['id'],f['md5Checksum'])).fetchone()),None)
     if not f: print('Sem MP4 novo na fila.'); return
     print('Primeiro vídeo disponível',f['name'][:90])
     ref=secrets.token_hex(8)
@@ -109,14 +112,31 @@ def run(db,drive,phone,mode,day):
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
     if visao.enabled():
         print('Visão | auxílio à navegação | limite',os.getenv('VISAO_MAX','3'),flush=True)
-    print('V3.3.3 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
+    print('V4.1 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
     if mode=='previa': print('Prévia | Compartilhar bloqueado durante todo o teste.',flush=True)
-    with phone.session(), colar.session(phone.shell if jar else None,jar,caption) as paste:
-        if automatic:
-            uri=phone.auto_copy(f['md5Checksum'])
+    started=time.monotonic()
+    fast=os.getenv('OTIMIZAR')=='SIM' and (automatic or selected is not None)
+    # O executor fica fora da sessão para uma falha na colagem não atrasar o desligamento.
+    with ExitStack() as workers, phone.session(), ExitStack() as inputs:
+        def probe():
+            if automatic:
+                return phone.auto_copy(f['md5Checksum'])
+            check(mode==REEL_MODE and name==auto_mp4(f['md5Checksum']),'MP4 da agenda divergente')
+            return phone.auto_copy(f['md5Checksum'],scheduled=True)
+
+        download=None
+        if fast:
+            uri=probe()
+            if uri is None and jar is not None:
+                # Só o GET do Drive roda em paralelo. O Android permanece sequencial.
+                pool=workers.enter_context(ThreadPoolExecutor(max_workers=1))
+                download=pool.submit(drive.download,f)
+        paste=inputs.enter_context(colar.session(phone.shell if jar else None,jar,caption))
+        if automatic or selected is not None:
+            if not fast:
+                uri=probe()
             if uri is None:
-                # O Drive verifica o tamanho e o MD5 antes de pedir a URL ao aparelho.
-                video=drive.download(f)
+                video=download.result() if download is not None else drive.download(f)
                 phone.stage(video,name)
                 uri=phone.transfer(video,name,f['md5Checksum'])
             check(uri==DOCUMENT_BASE+name,'AUTO | Documento diferente do MP4 da fila. Instagram não acionado.')
@@ -145,7 +165,9 @@ def run(db,drive,phone,mode,day):
         if mode=='galeria': return
         app=Instagram(phone,user,auto_name=name) if automatic else Instagram(phone,user)
         if paste is not None: app.paste_caption=paste
+        print('Tempo até abrir Instagram | %.1f s' % (time.monotonic()-started),flush=True)
         app.prepare(uri,caption,cover_name)
+        print('Tempo até preparar o Reel | %.1f s' % (time.monotonic()-started),flush=True)
         if mode=='previa':
             if app.preview_warning is True:
                 print('Prévia | capa e legenda conferidas. Publicação bloqueada. Não foi tocado Compartilhar.')
@@ -154,10 +176,19 @@ def run(db,drive,phone,mode,day):
         if mode==REEL_MODE:
             # Persista o bloqueio antes do único toque. Um timeout não autoriza reenvio.
             def before_share():
+                if selected is not None:
+                    db.execute('BEGIN IMMEDIATE')
+                    db.execute('INSERT INTO revisao VALUES (?,?,?,?)',(day,drive.folder,env('CONFERIR_ID'),f['version']))
                 db.execute("INSERT INTO fila VALUES (?,?,?,?,'incerto')",(day,f['id'],f['md5Checksum'],marker))
                 db.commit()
-                print('Publicação | referência',marker,'| incerto até confirmar no perfil.',flush=True)
+                print('Publicação | referência',marker,'| conferir manualmente.' if selected else '| incerto até confirmar no perfil.',flush=True)
             app.share_reel(caption,before_share)
+            if selected is not None:
+                state('toque_recebido')
+                print('Tempo até Compartilhar desde início da sessão | %.1f s' % (time.monotonic()-started),flush=True)
+                print('Toque executado. Publicação não verificada.',flush=True)
+                time.sleep(30)
+                return
         else:
             check(mode=='publicar','Modo sem autorização de publicação.')
             button=app.button(caption)
