@@ -1,6 +1,9 @@
 """Uma execução curta por cron. Uma fila persistente por celular."""
 import datetime as dt
 import fcntl
+import json
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 import os
 import re
 import secrets
@@ -24,18 +27,52 @@ def settings(config):
         os.environ.clear()
         os.environ.update(old)
 
+def http_detail(exc):
+    host=urlsplit(exc.url or '').hostname
+    origin={'oauth2.googleapis.com':'Google OAuth','www.googleapis.com':'Google Drive',
+            'api.phonegrid.com':'PhoneGrid'}.get(host,'serviço externo')
+    detail=''
+    if host=='oauth2.googleapis.com':
+        try:
+            code=json.loads(exc.read(8192)).get('error')
+            detail={'invalid_client':'invalid_client | Confira GOOGLE_ID e GOOGLE_SECRET do mesmo cliente.',
+                    'invalid_grant':'invalid_grant | Autorize novamente o Drive e confira GOOGLE_REFRESH.',
+                    'deleted_client':'deleted_client | Cliente removido. Gere novas credenciais.',
+                    'unauthorized_client':'unauthorized_client | Confira o cliente OAuth de computador.'}.get(code,'')
+        except Exception:
+            pass
+    return f'{origin} HTTP {exc.code} {detail}'.strip()
+
+def connect_drive():
+    print('Autenticando no Google...',flush=True)
+    for key in ('GOOGLE_ID','GOOGLE_SECRET','GOOGLE_REFRESH'):
+        value=os.getenv(key,'').strip()
+        check(not value.startswith(('INSIRA_','SEU_','COLOQUE_')),key+' contém texto de exemplo.')
+    result=Drive()
+    print('Google OK.',flush=True)
+    return result
+
 def pages():
     result=[]
     used=set()
     for suffix in ('','_2'):
         mode=os.getenv('AGENDA'+suffix,'PAUSA').strip()
-        check(mode in ('PAUSA','SIMULAR','PREVIA','ATIVA'),'Confira AGENDA'+suffix)
+        check(mode in ('PAUSA','SIMULAR','PREVIA','PREVIA_AGORA','ATIVA'),'Confira AGENDA'+suffix)
         if mode=='PAUSA': continue
-        cfg={k:env(k+suffix) for k in ('PERFIL','PHONE_ID','PASTA_ID','CONFERIR_ID','HORARIOS','LEGENDA_REEL')}
+        manual=mode=='PREVIA_AGORA'
+        cfg={k:env(k+suffix) for k in ('PERFIL','PHONE_ID','PASTA_ID','LEGENDA_REEL')}
+        if manual:
+            check(os.getenv('AUTORIZAR'+suffix,'NAO').strip()=='NAO','Use AUTORIZAR=NAO para a prévia manual')
+            seq=os.getenv('PREVIA_ID'+suffix,'1').strip()
+            check(re.fullmatch('[A-Za-z0-9_-]{1,40}',seq),'Confira PREVIA_ID')
+            cfg.update(PREVIA_ID=seq,HORARIOS='00:00',CONFERIR_ID='')
+        else:
+            cfg.update(HORARIOS=env('HORARIOS'+suffix),CONFERIR_ID=env('CONFERIR_ID'+suffix))
         cfg['PERFIL']=cfg['PERFIL'].lower().removeprefix('@')
         check(re.fullmatch('[a-z0-9._]{1,30}',cfg['PERFIL']) and re.fullmatch('[1-9][0-9]*',cfg['PHONE_ID']),
               'Confira perfil e celular')
         for key in ('PERFIL','PHONE_ID','PASTA_ID','CONFERIR_ID'):
+            if manual and key=='CONFERIR_ID': continue
             value=cfg[key]
             kind='pasta' if key in ('PASTA_ID','CONFERIR_ID') else key
             if kind=='pasta': check(re.fullmatch('[a-zA-Z0-9_-]+',value),'Use o ID da pasta')
@@ -53,6 +90,8 @@ def pages():
                    COLAR_LEGENDA='EXATA',ENTRADA_LEGENDA='CAMPO',HASHTAGS='')
         with settings(cfg): slot(dt.datetime.now(TZ))
         result.append((mode,cfg,'/data/fila'+suffix+'.db'))
+    modes={m for m,_,_ in result}
+    check(not ('PREVIA_AGORA' in modes and 'ATIVA' in modes),'Pause a outra página antes da prévia manual')
     return result
 
 def setup(db):
@@ -91,7 +130,8 @@ def move(db,drive):
             print(ref,'movimento pendente, sem republicar.',type(exc).__name__)
 
 def tick(db,mode,now):
-    day=slot(now)
+    manual=mode=='PREVIA_AGORA'
+    day='manual/'+env('PREVIA_ID') if manual else slot(now)
     if not day and now.hour==0 and now.minute<15:
         previous=now-dt.timedelta(days=1)
         for value in env('HORARIOS').split(','):
@@ -120,23 +160,35 @@ def tick(db,mode,now):
                 raise
             print(ref,'liberado para novo sorteio se estiver em Pendentes.')
     if live and pending(db):
-        drive=Drive()
+        drive=connect_drive()
         move(db,drive)
-    if not day: return
+    if not day:
+        print('Fora da janela.',now.strftime('%H:%M'),'Brasília. Horários',env('HORARIOS')); return
     key=day
-    if not db.execute('INSERT OR IGNORE INTO agenda VALUES(?)',(key,)).rowcount: return
+    if db.execute('SELECT 1 FROM agenda WHERE dia=?',(key,)).fetchone():
+        print('Prévia já solicitada. Troque PREVIA_ID para repetir.' if manual else 'Horário já reservado.'); return
+    if not manual:
+        db.execute('INSERT INTO agenda VALUES(?)',(key,))
     if db.execute("""SELECT 1 FROM fila WHERE dia=? OR estado='preparando'
           OR (estado='incerto' AND dia NOT IN (SELECT dia FROM revisao))""",(day,)).fetchone():
         print('Horário usado ou pendência antiga. Confira a fila.'); return
-    drive=drive or Drive()
-    drive.validate_folders(env('CONFERIR_ID'))
+    drive=drive or connect_drive()
+    if not manual:
+        print('Conferindo as pastas do Drive.',flush=True)
+        drive.validate_folders(env('CONFERIR_ID'))
+    print('Buscando MP4 em Pendentes.',flush=True)
     f=choose(db,drive)
     if not f:
         print('Sem MP4 elegível.'); return
     if not live:
         # Na prévia, apresente somente o item sorteado ao fluxo original.
         drive.videos=lambda: iter([f])
-        run(db,drive,Phone(),'previa',day)
+        print('Autenticando no PhoneGrid.',flush=True)
+        phone=Phone()
+        if manual:
+            if not db.execute('INSERT OR IGNORE INTO agenda VALUES(?)',(key,)).rowcount: return
+            print('Prévia única. Compartilhar bloqueado. Sem movimentar arquivos.',flush=True)
+        run(db,drive,phone,'previa',day)
         return
     if not db.execute('SELECT 1 FROM identidade').fetchone():
         db.execute('INSERT INTO identidade VALUES(?,?,?)',(env('PERFIL'),env('PHONE_ID'),env('PASTA_ID')))
@@ -160,6 +212,9 @@ def main():
                 try:
                     with closing(sqlite3.connect(path,isolation_level=None)) as db:
                         tick(db,mode,dt.datetime.now(TZ))
+                except HTTPError as exc:
+                    errors=True
+                    print('Interrompido.',http_detail(exc),flush=True)
                 except Exception as exc:
                     errors=True
                     print('Interrompido.',str(exc) if type(exc)==RuntimeError else type(exc).__name__)
