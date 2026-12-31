@@ -1001,14 +1001,18 @@ def reel_header_action(nodes):
                for n,(l,t,r,b) in boxes)
 
 
+def _reel_options(nodes):
+    return sum(bool(cover_find(nodes,labels)) for labels in (
+        {'marcar pessoas','tag people'}, {'adicionar localização','add location'},
+        {'renomear áudio','rename audio'}, {'adicionar rótulo de IA','add AI label'},
+        {'público','audience'}, {'hashtags','# hashtags'}))>=2
+
+
 def reel_footer(nodes,*,cover_confirmed=False,editing_caption=False):
     """Reconheça o formulário. Os rótulos do rodapé não autorizam um toque."""
     visual_guard(nodes)
     # Após o visto do texto, a capa pode ficar acima da parte visível do formulário.
-    scrolled=(cover_confirmed or editing_caption) and sum(bool(cover_find(nodes,labels)) for labels in (
-        {'marcar pessoas','tag people'}, {'adicionar localização','add location'},
-        {'renomear áudio','rename audio'}, {'adicionar rótulo de IA','add AI label'},
-        {'público','audience'}, {'hashtags','# hashtags'}))>=2
+    scrolled=(cover_confirmed or editing_caption) and _reel_options(nodes)
     check(not feed_visible(nodes) and find(nodes,{'novo reel','new reel','novo vídeo do reels','new reels'})
           and (cover_find(nodes,EDIT_COVER) or scrolled)
           and not cover_find(nodes,RECENTS|CAMERA_ROLL|CROP_LABELS) and not next_buttons(nodes),
@@ -1062,27 +1066,138 @@ def paired_footer(row,button,draft):
         bounds(row)[3]-bounds(row)[1]<=3*max(v-y,b-t))
 
 
+def _branch(nodes,leaf):
+    parents={child:n for n in nodes for child in n if child.tag=='node'}
+    chain=[leaf]
+    while chain[-1] in parents:
+        chain.append(parents[chain[-1]])
+    return chain
+
+
+def _is_list(n):
+    return n.get('scrollable')=='true' or n.get('class') in {
+        'android.widget.ScrollView','android.widget.ListView',
+        'androidx.recyclerview.widget.RecyclerView','androidx.core.widget.NestedScrollView'}
+
+
+def _settings_row(nodes,row,button,draft):
+    """Só investigue uma linha da lista de opções que cruza os DOIS botões fixos."""
+    def reject(reason):
+        if os.getenv('MODO')=='previa':
+            print('Conflito | verificação do rodapé |',reason,flush=True)
+        return None
+    left,right=_branch(nodes,draft),_branch(nodes,button)
+    branch=_branch(nodes,row)
+    if (left[-1] is not right[-1] or left[-1] is not branch[-1] or row in left+right
+            or any(_is_list(n) for n in left+right)
+            or row.get('class') not in PLAYER_LAYOUTS or row.get('clickable')!='true'
+            or cover_words(row) or COVER_DANGEROUS.search(action_id(row))):
+        return reject('estrutura diferente de uma linha separada')
+    # Uma lista flutuante, mesmo com as mesmas dimensões, não basta.
+    if not any(_is_list(n) and n not in left+right and _reel_options(list(n.iter('node'))) for n in branch[1:]):
+        return reject('lista de opções do Reel não confirmada')
+    contents=visible_boxes(row.iter('node'))
+    if sum(bool(cover_words(n)) for n,_ in contents)!=1: return reject('rótulo da linha ambíguo')
+    for n,_ in contents:
+        if (n.get('enabled')!='true' or editable(n) or _is_list(n)
+                or any(n.get(a)=='true' for a in ('long-clickable','checkable','password'))
+                or (n is not row and n.get('clickable')=='true')
+                or n.get('class','').endswith('Button')
+                or COVER_DANGEROUS.search(action_id(n))
+                or any(COVER_DANGEROUS.search(word) for word in cover_words(n))):
+            return reject('linha com controle ou ação incompatível')
+    # Exija a hierarquia real de dois botões com rótulos próprios, não apenas retângulos.
+    parent=next((n for n in right if n in left),None)
+    if parent is None or not paired_footer(parent,button,draft):
+        return reject('par de botões do rodapé não confirmado')
+    a,b=sorted((n for n,_ in visible_boxes(parent.iter('node'))
+                if n is not parent and n.get('clickable')=='true'),key=lambda n:bounds(n)[0])
+    w=max(box[2] for _,box in visible_boxes(nodes))
+    x1,y1,x2,y2=bounds(row)
+    dl,dt,dr,db=bounds(a)
+    sl,st,sr,sb=bounds(b)
+    height=sb-st
+    if not (240<=w<=4096 and x1<=dl<dr<sl<sr<=x2 and y1<=center(draft)[1]<y2
+            and .65*height<=y2-y1<=1.6*height and .055*w<=height<=.18*w
+            and max(abs(st-dt),abs(sb-db))<=.1*height and min(dr-dl,sr-sl)>.33*w
+            and max(sr-sl,dr-dl)<=.52*w and max(sb,db)<=4096):
+        return reject('posições da linha e dos botões divergentes')
+    return w, (bounds(a),bounds(draft)), (bounds(b),bounds(button))
+
+
+def _footer_samples(width,left,right):
+    """Amostre o fundo e o texto de cada botão nas posições da leitura atual."""
+    offsets=[]
+    for (l,t,r,b),(u,v,s,z) in (left,right):
+        # Oito posições de fundo e 32 no interior da caixa de texto.
+        for x,y in ((.13,.5),(.87,.5),(.23,.16),(.5,.16),(.77,.16),(.23,.84),(.5,.84),(.77,.84)):
+            offsets.append((t+int(y*(b-t)))*width+l+int(x*(r-l)))
+        for y in (.43,.57):
+            for k in range(16):
+                offsets.append((v+int(y*(z-v)))*width+u+(2*k+1)*(s-u)//32)
+    return offsets
+
+
+def _footer_command(width,offsets):
+    # O Android devolve só as amostras do rodapé. A imagem não sai do telefone.
+    # screencap sem -p fornece pixels RGBA ou RGBX após o cabeçalho nativo.
+    path='/data/local/tmp/mp_footer_'+secrets.token_hex(12)
+    positions=' '.join(str(i) for i in offsets)
+    return (
+        f'umask 077; p={path}; trap \'rm -f "$p"\' EXIT; ig() ( {visao.FOCUS} ); '
+        'ig || { echo MPFOCUS; exit 0; }; '
+        'screencap > "$p" 2>/dev/null || { echo MPCAP; exit 0; }; '
+        'set -- $(od -A n -t u4 -N 12 "$p" 2>/dev/null); '
+        f'[ "$#" = 3 ] && [ "$1" = {width} ] && [ "$2" -gt "$1" ] && [ "$2" -le 4096 ] && '
+        f'[ "$(($1*$2))" -gt {max(offsets)} ] && '
+        '{ [ "$3" = 1 ] || [ "$3" = 2 ]; } || { echo MPFORMAT; exit 0; }; '
+        'size=$(wc -c < "$p"); header=$((size - 4*$1*$2)); '
+        '{ [ "$header" = 12 ] || [ "$header" = 16 ]; } || { echo MPSIZE; exit 0; }; '
+        f'pixels=$(for i in {positions}; do '
+        'dd if="$p" bs=4 skip=$((i + header/4)) count=1 2>/dev/null; done | base64); '
+        'rm -f "$p" && [ ! -e "$p" ] || { echo MPCLEAN; exit 0; }; '
+        'ig && echo "MPFOOT:$pixels:END" || echo MPFOCUS'
+    )
+
+
+def _check_footer_colors(shell,geometry):
+    width,left,right=geometry
+    offsets=_footer_samples(width,left,right)
+    try:
+        reply=shell(_footer_command(width,offsets))
+        if reply in ('MPFOCUS','MPCAP','MPFORMAT','MPSIZE','MPCLEAN'):
+            return 'falha na leitura local do rodapé '+reply
+        match=re.fullmatch(r'MPFOOT:([A-Za-z0-9+/=\r\n]+):END',reply)
+        if not match: return 'resposta inválida na leitura do rodapé'
+        raw=base64.b64decode(''.join(match[1].split()),validate=True)
+        if len(raw)!=len(offsets)*4: return 'leitura incompleta do rodapé'
+    except (ValueError,TypeError,OSError,RuntimeError):
+        return 'leitura local do rodapé indisponível'
+    colors=[raw[i:i+3] for i in range(0,len(raw),4)]
+    grey,text_left,blue,text_right=colors[:8],colors[8:40],colors[40:48],colors[48:]
+    if not all(b>=175 and b-max(r,g)>=60 and max(r,g)<160 for r,g,b in blue):
+        return 'fundo azul de Compartilhar não confirmado'
+    if not all(185<=min(p)<=248 and max(p)-min(p)<=25 for p in grey):
+        return 'fundo cinza de Salvar rascunho não confirmado'
+    if any(any(max(c)-min(c)>18 for c in zip(*patch)) for patch in (grey,blue)):
+        return 'cores irregulares no rodapé'
+    if sum(max(p)<145 for p in text_left)<3 or sum(min(p)>195 for p in text_right)<3:
+        return 'contraste dos dois rótulos não confirmado'
+    print('Rodapé | botões confirmados por estrutura e cor. Linha da lista identificada.',flush=True)
+    return None
+
+
 def preview_conflict(nodes,obstacle,button,draft):
     """Resuma o nó que bloqueou a prévia, sem texto livre, XML, IDs ou novos gestos."""
     try:
         # A ordem dos nós na leitura não determina qual camada recebe o toque.
-        parents={child:n for n in nodes for child in n if child.tag=='node'}
-        def path(n):
-            chain=[n]
-            while chain[-1] in parents:
-                chain.append(parents[chain[-1]])
-            return chain
-        branch=path(obstacle)
-        target=path(button)
+        branch=_branch(nodes,obstacle)
+        target=_branch(nodes,button)
         common=next((n for n in branch if n in target),None)
         relation=('ancestral' if obstacle in target else 'descendente' if button in branch
                   else 'ramo separado' if common is not None else 'sem ancestral comum visível')
-        scroll_types={'android.widget.ScrollView','android.widget.ListView',
-                      'androidx.recyclerview.widget.RecyclerView','androidx.core.widget.NestedScrollView'}
-        def is_list(n):
-            return n.get('scrollable')=='true' or n.get('class') in scroll_types
         def family(n):
-            if is_list(n): return 'lista'
+            if _is_list(n): return 'lista'
             if n.get('class') in PLAYER_LAYOUTS: return 'layout'
             if n.get('class','').endswith('Button'): return 'botão'
             return 'outro'
@@ -1094,8 +1209,8 @@ def preview_conflict(nodes,obstacle,button,draft):
               '| centros', 'ambos' if both else 'só Compartilhar',
               '| clicável',int(obstacle.get('clickable')=='true'),
               '| toque longo',int(obstacle.get('long-clickable')=='true'),flush=True)
-        print('Conflito | lista separada do botão',int(any(is_list(n) for n in branch if n not in target)),
-              '| lista comum',int(any(is_list(n) for n in branch if n in target)),
+        print('Conflito | lista separada do botão',int(any(_is_list(n) for n in branch if n not in target)),
+              '| lista comum',int(any(_is_list(n) for n in branch if n in target)),
               '| contém seletor',int(any(n.get('checkable')=='true' for n,_ in subtree)),
               '| filhos com rótulo',sum(bool(cover_words(n)) for n,_ in subtree if n is not obstacle),
               '| id de ação',int(bool(COVER_DANGEROUS.search(action_id(obstacle)))),flush=True)
@@ -1104,12 +1219,13 @@ def preview_conflict(nodes,obstacle,button,draft):
         print('Conflito | detalhes indisponíveis',flush=True)
 
 
-def share_obstacle(nodes,button,draft):
+def share_obstacle(nodes,button,draft,*,shell=None):
     """Diagnóstico local, também usado como bloqueio obrigatório antes de publicar."""
     if button.get('enabled')!='true' or draft.get('enabled')!='true':
         return 'botão desativado'
     x,y=center(button)
     grouped=False
+    geometry=None
     for n,(l,t,r,b) in visible_boxes(nodes):
         if not (l<=x<r and t<=y<b): continue
         if n.get('enabled')!='true': return 'elemento desativado'
@@ -1126,9 +1242,15 @@ def share_obstacle(nodes,button,draft):
             # O texto pode estar dentro do botão. Um irmão sobreposto não é seu pai.
             if not (contains_control(n,button) and not contains_control(n,draft)
                     and (words or re.search(r'(?:^|_)(?:share|publish|post)(?:_button)?$',player_id(n),re.I))):
+                # Não ignore outras sobreposições. Termine a análise antes de ler as cores.
+                if shell is not None and geometry is None:
+                    geometry=_settings_row(nodes,n,button,draft)
+                    if geometry is not None: continue
                 if os.getenv('MODO')=='previa':
                     preview_conflict(nodes,n,button,draft)
                 return 'outro controle clicável'
+    if geometry is not None:
+        return _check_footer_colors(shell,geometry)
     if grouped: print('Rodapé | agrupador comum de Salvar rascunho e Compartilhar identificado.',flush=True)
     return None
 
@@ -1140,10 +1262,10 @@ def completed_reel(nodes,caption,*,cover_confirmed=False):
     return footer
 
 
-def share_target(nodes,caption,*,cover_confirmed=False):
+def share_target(nodes,caption,*,cover_confirmed=False,shell=None):
     """Somente na publicação, exija também que o ponto do gesto seja seguro."""
     button,draft=completed_reel(nodes,caption,cover_confirmed=cover_confirmed)
-    reason=share_obstacle(nodes,button,draft)
+    reason=share_obstacle(nodes,button,draft,shell=shell if cover_confirmed else None)
     if reason: raise RuntimeError('Compartilhar bloqueado. '+reason.capitalize()+'.')
     return center(button)
 
@@ -1949,12 +2071,12 @@ class Instagram:
             try:
                 nodes=self._prepare_cover_first(nodes,caption)
                 if live:
-                    share_target(nodes,caption,cover_confirmed=self.cover_confirmed)
+                    share_target(nodes,caption,cover_confirmed=self.cover_confirmed,shell=self.shell)
                     self.ready_caption=caption
                 else:
                     footer=completed_reel(nodes,caption,cover_confirmed=self.cover_confirmed)
                     # Apenas informe o impedimento. A prévia nunca prepara o gesto final.
-                    reason=share_obstacle(nodes,*footer)
+                    reason=share_obstacle(nodes,*footer,shell=self.shell)
                     if reason:
                         self.preview_warning=True
                         print('Prévia | Compartilhar indisponível |',reason,flush=True)
@@ -2032,7 +2154,7 @@ class Instagram:
         check(not cover_first() or self.cover_confirmed,'Capa sem confirmação nesta sessão.')
         nodes=self.screen('conferência final de Novo reel')
         try:
-            point=share_target(nodes,caption,cover_confirmed=self.cover_confirmed)
+            point=share_target(nodes,caption,cover_confirmed=self.cover_confirmed,shell=self.shell)
         except RuntimeError:
             layout_report('conferência final de Novo reel',nodes)
             raise
