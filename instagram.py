@@ -1223,41 +1223,78 @@ def _footer_samples(width,left,right):
 
 
 def _footer_command(width,offsets):
-    # O Android devolve só as amostras do rodapé. A imagem não sai do telefone.
-    # screencap sem -p fornece pixels RGBA ou RGBX após o cabeçalho nativo.
-    path='/data/local/tmp/mp_footer_'+secrets.token_hex(12)
-    positions=' '.join(str(i) for i in offsets)
+    """Leia os pontos de uma mesma linha juntos. Só as cores escolhidas saem do Android."""
+    path='/data/local/tmp/mp_footer_'+secrets.token_hex(10)
+    # No aparelho, abrir o arquivo e pular milhões de blocos de 4 bytes por
+    # pixel pode exceder o tempo do exeCommand. od -j recebe o salto em bytes.
+    rows={}
+    for pos in sorted(set(offsets)):
+        y,x=divmod(pos,width)
+        rows.setdefault(y,[]).append(x)
+    # Linhas de texto e bordas costumam repetir as mesmas colunas. Defina
+    # cada seletor uma vez para manter o pedido curto no PhoneGrid.
+    selectors={}
+    parts=[]
+    for y,xs in rows.items():
+        cols=tuple(xs)
+        if cols not in selectors:
+            name='pick'+str(len(selectors))
+            selectors[cols]=name
+            fields=''.join('${'+str(x+1)+'}' for x in xs)
+            parts.append(f'{name}() {{ [ $# = {width} ] || fail MPSAMPLE; v=$v{fields}; }}; ')
+        parts.append(f'{selectors[cols]} $(line {4*y*width}); ')
+    # Cada palavra de 32 bits tem oito algarismos hexadecimais. Sem -v, od
+    # encurta repetições e desloca todas as colunas que vêm depois delas.
     return (
-        f'umask 077; p={path}; trap \'rm -f "$p"\' EXIT; ig() ( {visao.FOCUS} ); '
-        'ig || { echo MPFOCUS; exit 0; }; '
-        'screencap > "$p" 2>/dev/null || { echo MPCAP; exit 0; }; '
-        'set -- $(od -A n -t u4 -N 12 "$p" 2>/dev/null); '
-        f'[ "$#" = 3 ] && [ "$1" = {width} ] && [ "$2" -gt "$1" ] && [ "$2" -le 4096 ] && '
-        f'[ "$(($1*$2))" -gt {max(offsets)} ] && '
-        '{ [ "$3" = 1 ] || [ "$3" = 2 ]; } || { echo MPFORMAT; exit 0; }; '
-        'size=$(wc -c < "$p"); header=$((size - 4*$1*$2)); '
-        '{ [ "$header" = 12 ] || [ "$header" = 16 ]; } || { echo MPSIZE; exit 0; }; '
-        f'pixels=$(for i in {positions}; do '
-        'dd if="$p" bs=4 skip=$((i + header/4)) count=1 2>/dev/null; done | base64); '
-        'rm -f "$p" && [ ! -e "$p" ] || { echo MPCLEAN; exit 0; }; '
-        'ig && echo "MPFOOT:$pixels:END" || echo MPFOCUS'
+        f'umask 077; set -f; p={path}; trap \'rm -f "$p"\' EXIT; ig() ( {visao.FOCUS} ); '
+        'fail() { echo "$1"; exit 0; }; ig || fail MPFOCUS; '
+        'screencap > "$p" 2>/dev/null || fail MPCAP; '
+        'set -- $(od -An -tu4 -N12 "$p" 2>/dev/null); '
+        f'[ $# = 3 ] && [ "$1" = {width} ] && [ "$2" -gt "$1" ] && [ "$2" -le 4096 ] && '
+        f'[ "$2" -gt {max(rows)} ] && '
+        '{ [ "$3" = 1 ] || [ "$3" = 2 ]; } || fail MPFORMAT; '
+        'n=$(wc -c < "$p"); h=$((n-4*$1*$2)); '
+        '[ "$h" = 16 ] || [ "$h" = 12 ] || fail MPSIZE; '
+        f'line() {{ od -An -v -tx4 -j $((h+$1)) -N{width*4} "$p" 2>/dev/null; }}; v=; '
+        +''.join(parts)+
+        'rm -f "$p" && [ ! -e "$p" ] || fail MPCLEAN; '
+        'ig && echo "MPF7:$v:END" || echo MPFOCUS'
     )
+
+
+def _footer_error(exc):
+    """Nunca repasse a mensagem da API, que pode incluir a chamada ou dados privados."""
+    if isinstance(exc, TimeoutError) or isinstance(getattr(exc,'reason',None),TimeoutError):
+        return 'tempo esgotado ao ler as cores no PhoneGrid'
+    if isinstance(exc, RuntimeError):
+        code=re.match(r'PhoneGrid exeCommand código (-?[0-9]{1,8})\b',str(exc))
+        return 'PhoneGrid recusou a leitura do rodapé'+(' | código '+code[1] if code else '')
+    if isinstance(exc, OSError):
+        return 'falha de conexão ao ler o rodapé no PhoneGrid'
+    return 'resposta ilegível do PhoneGrid na leitura do rodapé'
 
 
 def _check_footer_colors(shell,geometry):
     width,left,right=geometry
     offsets=_footer_samples(width,left,right)
+    ordered=sorted(set(offsets))
+    cmd=_footer_command(width,offsets)
+    start=time.monotonic()
     try:
-        reply=shell(_footer_command(width,offsets))
-        if reply in ('MPFOCUS','MPCAP','MPFORMAT','MPSIZE','MPCLEAN'):
-            return 'falha na leitura local do rodapé '+reply
-        match=re.fullmatch(r'MPFOOT:([A-Za-z0-9+/=\r\n]+):END',reply)
-        if not match: return 'resposta inválida na leitura do rodapé'
-        raw=base64.b64decode(''.join(match[1].split()),validate=True)
-        if len(raw)!=len(offsets)*4: return 'leitura incompleta do rodapé'
-    except (ValueError,TypeError,OSError,RuntimeError):
-        return 'leitura local do rodapé indisponível'
-    colors=[raw[i:i+3] for i in range(0,len(raw),4)]
+        reply=shell(cmd)
+    except (ValueError,TypeError,OSError,RuntimeError) as exc:
+        return _footer_error(exc)+f' | {time.monotonic()-start:.1f} s'
+    if not isinstance(reply,str): return 'resposta ausente na leitura do rodapé'
+    if reply in ('MPFOCUS','MPCAP','MPFORMAT','MPSIZE','MPCLEAN','MPSAMPLE'):
+        return 'falha na leitura local do rodapé '+reply
+    match=re.fullmatch(r'MPF7:([0-9a-fA-F]+):END',reply.strip())
+    if not match: return 'resposta inválida na leitura do rodapé'
+    if len(match[1])!=8*len(ordered): return 'leitura incompleta do rodapé'
+    # od -tx4 representa RGBA em ordem nativa (Android little-endian).
+    data=bytes.fromhex(match[1])
+    # A resposta é A,B,G,R por ponto. Reponha R,G,B e a ordem solicitada.
+    samples={pos:data[i+1:i+4][::-1] for pos,i in zip(ordered,range(0,len(data),4))}
+    colors=[samples[pos] for pos in offsets]
     grey,text_left,blue,text_right=colors[:8],colors[8:40],colors[40:48],colors[48:]
     if not all(b>=175 and b-max(r,g)>=60 and max(r,g)<160 for r,g,b in blue):
         return 'fundo azul de Compartilhar não confirmado'
