@@ -3,7 +3,7 @@ import base64, gzip, io, os, re, secrets, time, unicodedata, zlib
 import xml.etree.ElementTree as ET
 import visao
 from services import (check, is_video_document, ScreenAdvisor, DOCUMENT_BASE, REEL_MODE,
-                      PLAYER_MODES, reel_authorization, auto_preview)
+                      PLAYER_MODES, reel_authorization, auto_preview, optimize_time, log_time)
 
 APP='com.instagram.android'
 PLAYER='com.android.gallery3d'
@@ -529,6 +529,21 @@ MAX_XML=1024*1024
 BLOCK=672
 MAX_BLOCKS=16
 
+# A primeira limpeza também mede quanto texto volta por exeCommand. São
+# caracteres de teste, sem dados do aparelho. Reserve espaço para Base64,
+# quebras de linha e cabeçalho, sempre respeitando o teto total anterior.
+PROBE_OUTPUT=" && printf '%8192s' X | tr ' ' X"
+
+def measured_block(reply):
+    if re.fullmatch('X{1,8192}',reply):
+        for multiple in (8,4,2):
+            if len(reply)>=1024*multiple: return BLOCK*multiple
+    return BLOCK
+
+def block_end(path):
+    # Só omita a limpeza externa se o Android confirmou a remoção.
+    return f'if rm -f {path}; then echo :MPEND:REMOVED; else echo :MPEND; fi'
+
 class ScreenError(Exception):
     """Mensagem controlada, sem o XML ou a saída bruta do aparelho."""
 
@@ -546,6 +561,35 @@ CREATION_READS=frozenset({
     'seleção da capa','retorno da capa','entrada da legenda',
     'visto da legenda','retorno da legenda','conferência da legenda',
 })
+
+# Primeira leitura após transições curtas. Mantenha 3 s na abertura,
+# importação, carregamento do álbum, conferência final e demais etapas.
+FIRST_READ_SECONDS={
+    'perfil':1.5, 'controles do player':0.8, 'menu do player':1.0,
+    'retorno ao player':1.0, 'identificação do atalho':1.0,
+    'seleção da capa':1.5, 'retorno da capa':1.25,
+    'entrada da legenda':1.25, 'visto da legenda':1.0, 'retorno da legenda':1.25,
+}
+
+def in_transition(step,nodes):
+    """Só sinaliza uma nova leitura. Nenhuma autorização de toque vem daqui."""
+    if any(player_id(n) in ('alertTitle','button1','button2','button3','message')
+           or n.get('class','').endswith('Dialog') for n in nodes):
+        return False
+    if any(n.get('class','').endswith('ProgressBar') or
+           set(label(n)) & {'carregando','carregando…','loading','loading…'} for n in nodes):
+        return True
+    if step=='perfil':
+        return feed_visible(nodes) and not find(nodes,['editar perfil','edit profile'])
+    if step=='seleção da capa':
+        return bool(cover_find(nodes,RECENTS)) and not cover_find(nodes,EDIT_COVER)
+    if step=='entrada da legenda':
+        return (bool(find(nodes,REEL_TITLES)) and bool(cover_find(nodes,EDIT_COVER))
+                and not any(editable(n) or n.get('focused')=='true' for n in nodes))
+    if step=='visto da legenda':
+        return any(editable(n) and n.get('focused')=='true' and caption_mark(n)
+                   and (not n.get('text') or caption_hint(n.get('text'))) for n in nodes)
+    return False
 
 
 def windows_filter():
@@ -577,7 +621,8 @@ def reveal_player(x,y):
             f'input tap {x:d} {y:d} || {{ echo MPERR:TAP; exit 0; }}; '
             'sleep 0.2; input keyevent KEYCODE_MEDIA_PAUSE || true; ')
 
-def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False):
+def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False,
+                    block=BLOCK,inline_cleanup=False):
     option='--windows ' if windows else '--compressed ' if chunked and not detailed else ''
     cleanup='rm -f "$f"' if chunked else 'rm -f "$f" "$f.bin"'
     if windows: cleanup+=' "$f.ig"'
@@ -586,7 +631,10 @@ def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False):
     before=('ig || { sleep 2; ig || { echo MPERR:NOTIG; exit 0; }; }; ' if define else '')
     after=('ig || { echo MPERR:CHANGED; exit 0; }; ' if define else '')
     filtered=windows_filter() if windows else ''
-    send=f'head -c {BLOCK} "$f.bin"' if chunked else 'cat "$f.bin"'
+    send=f'head -c {block} "$f.bin"' if chunked else 'cat "$f.bin"'
+    end='echo :MPEND'
+    if inline_cleanup:
+        end=(f'if [ "$n" -le {block} ]; then '+block_end('"$f.bin"')+'; else echo :MPEND; fi')
     # Alguns clientes de exeCommand só aceitam comandos em uma linha.
     return (
         f'umask 077; f={path}; trap \'{cleanup}\' EXIT; '
@@ -601,8 +649,8 @@ def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False):
         f'elif [ "$(wc -c < "$f")" -gt {MAX_XML} ]; then echo MPERR:LARGE; '
         f'else {filtered}if gzip -c < "$f" > "$f.bin" 2>/dev/null; then fmt=G; '
         'else fmt=X; cat "$f" > "$f.bin" || exit 1; fi; '
-        'echo "MPUI:$fmt:$(wc -c < "$f.bin"):0:"; '
-        f'{send} | base64; echo :MPEND; fi'
+        'n=$(wc -c < "$f.bin"); echo "MPUI:$fmt:$n:0:"; '
+        f'{send} | base64; {end}; fi'
     )
 
 def unpack_block(raw,index):
@@ -1758,36 +1806,58 @@ class Instagram:
         self.preview_warning=False
         self.last_form=None
         self.paste_caption=None
+        self.fast=optimize_time()
+        self.block=None
+        self.previous_step=None
     def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False,
                  *,guarded=False,windows=False):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
+        # No gesto de revelar os controles, conserve o bloco pequeno, pois a
+        # barra pode sumir antes de uma segunda captura. Idem na recuperação.
+        fast=chunked and self.fast and not (windows or guarded or reveal is not None)
+        probe=fast and self.block is None
+        block=self.block if fast and not probe else BLOCK
+        inline=fast and not probe
+        cleanup=chunked
         try:
             cmd=capture_command(path,chunked,detailed=downloads or player or reveal is not None or detail,
-                                guarded=guarded,windows=windows)
+                                guarded=guarded,windows=windows,block=block,inline_cleanup=inline)
             if player and reveal is not None: cmd=reveal_player(*reveal)+cmd
-            fmt,size,data=unpack_block(self.shell(cmd),0)
+            raw=self.shell(cmd)
+            fmt,size,data=unpack_block(raw,0)
             if not 0<size<=MAX_XML: raise ScreenError('tamanho de captura inválido')
             if chunked:
                 if size>BLOCK*MAX_BLOCKS: raise ScreenError('captura acima do limite de blocos')
                 parts=[data]
-                if len(data)!=min(size,BLOCK): raise ScreenError('primeiro bloco incompleto')
-                for index in range(1,(size+BLOCK-1)//BLOCK):
+                if len(data)!=min(size,block): raise ScreenError('primeiro bloco incompleto')
+                count=(size+block-1)//block
+                for index in range(1,count):
+                    end=block_end(path+'.bin') if inline and index==count-1 else 'echo :MPEND'
                     cmd=(f'echo MPUI:{fmt}:{size}:{index}:; '
-                         f'dd if={path}.bin bs={BLOCK} skip={index} count=1 2>/dev/null | base64; '
-                         'echo :MPEND')
-                    code,total,part=unpack_block(self.shell(cmd),index)
-                    if code!=fmt or total!=size or len(part)!=min(BLOCK,size-index*BLOCK):
+                         f'dd if={path}.bin bs={block} skip={index} count=1 2>/dev/null | base64; '+end)
+                    raw=self.shell(cmd)
+                    code,total,part=unpack_block(raw,index)
+                    if code!=fmt or total!=size or len(part)!=min(block,size-index*block):
                         raise ScreenError('bloco de tela incompleto ou divergente')
                     parts.append(part)
                 data=b''.join(parts)
+                if inline and raw.rstrip().endswith(':MPEND:REMOVED'): cleanup=False
             if len(data)!=size: raise ScreenError('captura incompleta')
             return parse_screen(fmt,data,allow_resolver,player,downloads,windows=windows)
+        except ScreenError:
+            if block>BLOCK: self.block=BLOCK
+            raise
         except (OSError,RuntimeError):
+            if block>BLOCK: self.block=BLOCK
             raise ScreenError('falha de comunicação com exeCommand') from None
         finally:
-            if chunked:
+            if cleanup:
+                if probe: self.block=BLOCK
                 try:
-                    self.shell(f'rm -f {path}.bin')
+                    reply=self.shell(f'rm -f {path}.bin'+(PROBE_OUTPUT if probe else ''))
+                    if probe:
+                        self.block=measured_block(reply)
+                        print('Tela | bloco por resposta',self.block,'bytes',flush=True)
                 except (OSError,RuntimeError):
                     print('Aviso. Não foi possível confirmar a remoção da captura temporária.')
 
@@ -1808,12 +1878,21 @@ class Instagram:
 
     def screen(self,step='Instagram',allow_resolver=False,player=False,reveal=None,downloads=False):
         self.last_form=None
-        nodes=self._read_screen(step,allow_resolver,player,reveal,downloads)
+        start=time.monotonic()
+        try:
+            nodes=self._read_screen(step,allow_resolver,player,reveal,downloads)
+        finally:
+            log_time('tela de '+step,start)
         if step in CREATION_READS or step=='conferência final de Novo reel':
             self.last_form=(step,nodes)
         return nodes
 
     def _read_screen(self,step,allow_resolver,player,reveal,downloads):
+        first=3
+        if self.fast and reveal is None and step!=self.previous_step:
+            if step not in CREATION_READS or cover_first():
+                first=FIRST_READ_SECONDS.get(step,3)
+        self.previous_step=step
         can_recover=(step in CREATION_READS and os.getenv('MODO') in PLAYER_MODES
                      and os.getenv('VIA_DOWNLOADS')=='SIM' and os.getenv('VIA_PLAYER')=='SIM'
                      and not (allow_resolver or player or downloads) and reveal is None)
@@ -1821,7 +1900,7 @@ class Instagram:
         for attempt in (1,2):
             point=reveal if attempt==1 else None
             if point is None:
-                delay=3 if attempt==1 else 2
+                delay=first if attempt==1 else 2
                 time.sleep(4 if retry_root else delay)
             try:
                 # Na prévia pelo player, use blocos já na primeira leitura das telas grandes.
@@ -1832,9 +1911,19 @@ class Instagram:
                 complete=visao.enabled() or os.getenv('VIA_DOWNLOADS')=='SIM'
                 blocks=(complete and not player) or downloads or (player and allow_resolver) or point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
                                        step in ('perfil','editor do Reel','Novo reel','conferência da legenda'))
-                return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player,
-                                     reveal=point,downloads=downloads,guarded=retry_root,detail=complete and attempt==1
-                                     and step not in ('abertura do Instagram','perfil'))
+                # Se a resposta única seria cortada, leia o restante do mesmo
+                # arquivo em vez de aguardar outra captura. Preserve o XML
+                # detalhado que seria solicitado na primeira tentativa.
+                split=self.fast and not blocks and (player or os.getenv('MODO')=='publicar')
+                detail=split or (complete and attempt==1 and step not in ('abertura do Instagram','perfil'))
+                options=dict(chunked=blocks or split,allow_resolver=allow_resolver,player=player,
+                             downloads=downloads,guarded=retry_root,detail=detail)
+                nodes=self._capture(reveal=point,**options)
+                if attempt==1 and first<3 and in_transition(step,nodes):
+                    print(f'Tela | {step} | aguardando a transição sem repetir o gesto.',flush=True)
+                    time.sleep(3-first)
+                    nodes=self._capture(**options)
+                return nodes
             except PlayerBlocked as exc:
                 raise RuntimeError(str(exc)) from None
             except ScreenError as exc:

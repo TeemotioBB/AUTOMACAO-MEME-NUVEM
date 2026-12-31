@@ -6,7 +6,7 @@ import os, time, re, sqlite3, secrets, datetime, sys, fcntl
 from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
 from services import (Drive,Phone,env,check,is_video_document,REEL_MODE,PLAYER_MODES,reel_authorization,
-                      auto_mp4,auto_preview,DOCUMENT_BASE)
+                      auto_mp4,auto_preview,DOCUMENT_BASE,optimize_time,log_time)
 from instagram import Instagram,FIRST_RECENT,TYPEABLE_CAPTION,cover_first
 
 def reserve(db,mode):
@@ -109,9 +109,11 @@ def run(db,drive,phone,mode,day):
         db.execute("INSERT INTO fila VALUES (?,?,?,?,'preparando')",(day,f['id'],f['md5Checksum'],marker))
     if visao.enabled():
         print('Visão | auxílio à navegação | limite',os.getenv('VISAO_MAX','3'),flush=True)
-    print('V3.3.3 | Iniciando sessão do PhoneGrid. Modo',mode,flush=True)
+    print('V3.3.4 | Iniciando sessão do PhoneGrid. Modo',mode,
+          '| OTIMIZAR_TEMPO='+('SIM' if optimize_time() else 'NAO'),flush=True)
     if mode=='previa': print('Prévia | Compartilhar bloqueado durante todo o teste.',flush=True)
     with phone.session(), colar.session(phone.shell if jar else None,jar,caption) as paste:
+        media_start=time.monotonic()
         if automatic:
             uri=phone.auto_copy(f['md5Checksum'])
             if uri is None:
@@ -142,15 +144,19 @@ def run(db,drive,phone,mode,day):
             print('Acesso por Documentos confirmado. Galeria sem confirmação.')
         else:
             print('Galeria confirmada')
+        log_time('preparação e conferência da mídia',media_start)
         if mode=='galeria': return
         app=Instagram(phone,user,auto_name=name) if automatic else Instagram(phone,user)
         if paste is not None: app.paste_caption=paste
+        prepare_start=time.monotonic()
         app.prepare(uri,caption,cover_name)
+        log_time('preparação no Instagram',prepare_start)
         if mode=='previa':
             if app.preview_warning is True:
                 print('Prévia | capa e legenda conferidas. Publicação bloqueada. Não foi tocado Compartilhar.')
                 return
             print('Prévia validada. Não foi tocado Compartilhar.'); return
+        publish_start=time.monotonic()
         if mode==REEL_MODE:
             # Persista o bloqueio antes do único toque. Um timeout não autoriza reenvio.
             def before_share():
@@ -163,13 +169,17 @@ def run(db,drive,phone,mode,day):
             button=app.button(caption)
             state('incerto')
             app.tap(button)
+        log_time('conferência final e toque',publish_start)
+        sent=time.monotonic()
         if paste_mode=='EXATA':
             # Uma legenda reutilizada não distingue o Reel novo de um antigo.
             time.sleep(30)
+            log_time('espera após Compartilhar',sent)
             print('Publicação | sem código público, estado incerto. Confira o perfil e revise a fila.'
                   ' Não repita o envio.',flush=True)
             return
         app.confirm(marker)
+        log_time('espera e confirmação no perfil',sent)
         state('confirmado')
         if os.getenv('LIMPAR')=='SIM':
             phone.clean(uri,f['md5Checksum'])
@@ -192,7 +202,7 @@ def main():
     now=datetime.datetime.now(ZoneInfo('America/Sao_Paulo'))
     day=slot(now)
     check(os.getenv('CAPA','NAO') in ('SIM','NAO',FIRST_RECENT),'Confira CAPA')
-    for flag in ('LIMPAR','DOCUMENTOS_DIRETO','VIA_PLAYER','VIA_DOWNLOADS','IA_TELA','IA_VISAO'):
+    for flag in ('LIMPAR','DOCUMENTOS_DIRETO','VIA_PLAYER','VIA_DOWNLOADS','IA_TELA','IA_VISAO','OTIMIZAR_TEMPO'):
         check(os.getenv(flag,'NAO') in ('SIM','NAO'),'Confira '+flag)
     if mode=='teste_visao':
         check(visao.enabled(),'Ative IA_VISAO=SIM para o teste da API.')
