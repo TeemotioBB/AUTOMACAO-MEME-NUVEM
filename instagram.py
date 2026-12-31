@@ -1222,6 +1222,103 @@ def _footer_samples(width,left,right):
     return offsets
 
 
+# Leitor Android incluído neste arquivo para dispensar alterações
+# no Dockerfile. Rodape.java é compilado em classes.dex e compactado em rodape.jar.
+# O auxiliar usa apenas UiAutomatorTestCase/UiDevice para ler a janela do Instagram
+# e amostrar cores. Não há API de gesto, rede, publicação ou acesso à legenda.
+_FOOTER_SHA256='a24427a5a85a07e648b3aef0c8a97afbdedf7f31f26212c0ae8779f3b61514e5'
+_FOOTER_JAR=(
+    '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'
+)
+
+
+def _native_footer_command(tag,width,positions):
+    """Um processo de leitura, limitado no próprio Android antes do prazo HTTP."""
+    check(re.fullmatch(r'mpcolors_[a-f0-9]{20}',tag) and type(width) is int and 240<=width<=4096
+          and 0<len(positions)<=80 and all(type(i) is int and 0<=i<4096*width for i in positions)
+          and list(positions)==sorted(set(positions)),'Parâmetros do rodapé inválidos.')
+    points=','.join(str(pos-last) for pos,last in zip(positions,[-1]+list(positions[:-1])))
+    return (
+        f'umask 077; cd /data/local/tmp/{tag} || {{ echo MPPATH; exit 0; }}; '
+        f'ig() ( {visao.FOCUS} ); fail() {{ echo "$1"; exit 0; }}; '
+        'trap \'rm -f rodape.png\' EXIT; chmod 400 rodape.jar || fail MPJAR; '
+        'h=$(sha256sum < rodape.jar 2>/dev/null) || fail MPJAR; '
+        f'[ "${{h%% *}}" = "{_FOOTER_SHA256}" ] || fail MPJAR; '
+        'command -v uiautomator >/dev/null || fail MPNATIVE; '
+        'limit=""; if test -x /system/bin/timeout; then limit="/system/bin/timeout -s KILL 15"; fi; '
+        'ig || fail MPFOCUS; '
+        'msg=$($limit uiautomator runtest "$PWD/rodape.jar" -c br.piloto.Rodape#testCores '
+        f'-e outputFormat simple -e tag {tag} -e width {width} -e pixels {points} 2>&1); rc=$?; '
+        'ig || fail MPFOCUS; '
+        'case "$msg" in *SecurityException*|*"Permission denied"*) fail MPDENIED;; '
+        '*ClassNotFoundException*|*NoClassDefFoundError*) fail MPNATIVE;; esac; '
+        'case "$rc" in 0) ;; 124|137|143) fail MPTIME;; *) fail MPRUN;; esac; '
+        'printf "%s\\n" "$msg" | grep -E "^(MP[A-Z]+|MPF7:[a-f0-9]+:END)[[:space:]]*$" || echo MPOUTPUT'
+    )
+
+
+def _native_footer(shell,width,ordered):
+    """A imagem fica no Android. O retorno tem apenas amostras ou um código fixo."""
+    import hashlib
+    from colar import _send
+    jar=base64.b64decode(_FOOTER_JAR,validate=True)
+    if hashlib.sha256(jar).hexdigest()!=_FOOTER_SHA256: return 'MPJAR'
+    tag='mpcolors_'+secrets.token_hex(10)
+    folder='/data/local/tmp/'+tag
+    print('Rodapé | leitura nativa 08 | preparando auxiliar no Android.',flush=True)
+    cmd=_native_footer_command(tag,width,ordered)
+    if shell(f'umask 077; mkdir {folder} && echo MPDIR')!='MPDIR':
+        return 'MPPATH'
+    stage='transferência do leitor'
+    try:
+        _send(shell,folder+'/rodape.jar',jar)
+        stage='UI Automator'
+        print('Rodapé | UI Automator | conferindo as cores sem tocar.',flush=True)
+        reply=shell(cmd)
+    except (ValueError,TypeError,OSError,RuntimeError):
+        print('Rodapé | interrupção na etapa',stage,flush=True)
+        raise
+    finally:
+        try:
+            removed=shell(f'rm -f {folder}/rodape.png {folder}/rodape.jar && '
+                          f'rmdir {folder} 2>/dev/null; test ! -e {folder} && echo MPCLEANOK')
+        except (ValueError,TypeError,OSError,RuntimeError):
+            removed=None
+        if removed!='MPCLEANOK':
+            print('Rodapé | remoção dos arquivos temporários não confirmada.',flush=True)
+    return reply if removed=='MPCLEANOK' else 'MPCLEAN'
+
+
 def _footer_command(width,offsets):
     """Leia os pontos de uma mesma linha juntos. Só as cores escolhidas saem do Android."""
     path='/data/local/tmp/mp_footer_'+secrets.token_hex(10)
@@ -1248,7 +1345,8 @@ def _footer_command(width,offsets):
     return (
         f'umask 077; set -f; p={path}; trap \'rm -f "$p"\' EXIT; ig() ( {visao.FOCUS} ); '
         'fail() { echo "$1"; exit 0; }; ig || fail MPFOCUS; '
-        'screencap > "$p" 2>/dev/null || fail MPCAP; '
+        'limit=""; if test -x /system/bin/timeout; then limit="/system/bin/timeout -s KILL 10"; fi; '
+        '$limit screencap > "$p" 2>/dev/null || fail MPCAP; '
         'set -- $(od -An -tu4 -N12 "$p" 2>/dev/null); '
         f'[ $# = 3 ] && [ "$1" = {width} ] && [ "$2" -gt "$1" ] && [ "$2" -le 4096 ] && '
         f'[ "$2" -gt {max(rows)} ] && '
@@ -1278,14 +1376,25 @@ def _check_footer_colors(shell,geometry):
     width,left,right=geometry
     offsets=_footer_samples(width,left,right)
     ordered=sorted(set(offsets))
-    cmd=_footer_command(width,offsets)
     start=time.monotonic()
     try:
-        reply=shell(cmd)
+        reply=_native_footer(shell,width,ordered)
+        # Só a ausência do executor permite a outra leitura. Nunca repita
+        # depois de timeout, acesso negado, foco perdido ou amostras inválidas.
+        if reply=='MPNATIVE':
+            print('Rodapé | executor nativo indisponível. Leitura alternativa limitada.',flush=True)
+            reply=shell(_footer_command(width,offsets))
     except (ValueError,TypeError,OSError,RuntimeError) as exc:
         return _footer_error(exc)+f' | {time.monotonic()-start:.1f} s'
     if not isinstance(reply,str): return 'resposta ausente na leitura do rodapé'
-    if reply in ('MPFOCUS','MPCAP','MPFORMAT','MPSIZE','MPCLEAN','MPSAMPLE'):
+    errors={'MPPATH':'pasta temporária indisponível','MPJAR':'integridade do leitor não confirmada',
+            'MPFOCUS':'Instagram perdeu o foco','MPTIME':'leitor nativo interrompido ou prazo de 15 s esgotado',
+            'MPRUN':'executor do Android interrompido','MPNOCAP':'captura nativa não disponível',
+            'MPDECODE':'imagem nativa ilegível','MPDENIED':'Android recusou a leitura',
+            'MPREAD':'erro de leitura do UI Automator','MPOUTPUT':'sem resposta do leitor',
+            'MPCLEAN':'limpeza da captura não confirmada'}
+    if reply in errors: return errors[reply]+' | '+reply
+    if reply in ('MPCAP','MPFORMAT','MPSIZE','MPSAMPLE'):
         return 'falha na leitura local do rodapé '+reply
     match=re.fullmatch(r'MPF7:([0-9a-fA-F]+):END',reply.strip())
     if not match: return 'resposta inválida na leitura do rodapé'
