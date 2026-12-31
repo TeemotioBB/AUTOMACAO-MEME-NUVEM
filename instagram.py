@@ -1840,10 +1840,11 @@ class Instagram:
                  and not (allow_resolver or player or downloads) and reveal is None)
         retry_root=False
         idle_count=0
-        for attempt in (1,2):
+        limit=5 if opening else 2
+        for attempt in range(1,limit+1):
             point=reveal if attempt==1 else None
             if point is None:
-                delay=3 if attempt==1 else 2
+                delay=(3,3,4,5,6)[attempt-1] if opening else (3 if attempt==1 else 2)
                 time.sleep(4 if retry_root else delay)
             try:
                 # Na prévia pelo player, use blocos já na primeira leitura das telas grandes.
@@ -1852,7 +1853,7 @@ class Instagram:
                 # Na rota de Downloads, preserve os rótulos e o foco do campo mesmo
                 # sem IA. Ler a hierarquia local não requer capturar nem enviar imagens.
                 complete=visao.enabled() or os.getenv('VIA_DOWNLOADS')=='SIM'
-                blocks=(complete and not player) or downloads or (player and allow_resolver) or point is not None or attempt==2 or (os.getenv('VIA_PLAYER')=='SIM' and
+                blocks=(complete and not player) or downloads or (player and allow_resolver) or point is not None or attempt>=2 or (os.getenv('VIA_PLAYER')=='SIM' and
                                        step in ('perfil','editor do Reel','Novo reel','conferência da legenda'))
                 return self._capture(chunked=blocks,allow_resolver=allow_resolver,player=player,
                                      reveal=point,downloads=downloads,guarded=retry_root,detail=complete and attempt==1
@@ -1860,17 +1861,17 @@ class Instagram:
             except PlayerBlocked as exc:
                 raise RuntimeError(str(exc)) from None
             except ScreenError as exc:
-                print(f'Tela | {step} | tentativa {attempt}/2 | {exc}',flush=True)
+                print(f'Tela | {step} | tentativa {attempt}/{limit} | {exc}',flush=True)
                 if opening and str(exc)=='tela em movimento':
                     idle_count+=1
-                    if idle_count==2:
+                    if idle_count==limit:
                         raise OpeningBusy('Abertura do Instagram em movimento.') from None
                 if can_recover and isinstance(exc,MissingRoot):
-                    if attempt==2:
+                    if attempt==limit:
                         return self._recover_window(step)
                     retry_root=True
                     print('Tela | aguardando 4 s e conferindo o foco sem repetir a ação.',flush=True)
-                if attempt==2:
+                if attempt==limit:
                     raise RuntimeError(f'Falha ao ler a tela de {step}. {exc}.') from None
     def tap(self,node):
         b=bounds(node)
