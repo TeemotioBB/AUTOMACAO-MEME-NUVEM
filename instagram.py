@@ -535,6 +535,9 @@ class ScreenError(Exception):
 class PlayerBlocked(ScreenError):
     """O comando de revelar os controles não pôde ser confirmado."""
 
+class OpeningBusy(RuntimeError):
+    """Somente a abertura do Instagram esgotou as leituras por falta de estabilidade."""
+
 class MissingRoot(ScreenError):
     """A leitura da janela ativa não retornou a raiz de acessibilidade."""
 
@@ -1832,7 +1835,11 @@ class Instagram:
         can_recover=(step in CREATION_READS and os.getenv('MODO') in PLAYER_MODES
                      and os.getenv('VIA_DOWNLOADS')=='SIM' and os.getenv('VIA_PLAYER')=='SIM'
                      and not (allow_resolver or player or downloads) and reveal is None)
+        opening=(step=='abertura do Instagram' and os.getenv('MODO') in PLAYER_MODES
+                 and os.getenv('VIA_DOWNLOADS')=='SIM' and os.getenv('VIA_PLAYER')=='SIM'
+                 and not (allow_resolver or player or downloads) and reveal is None)
         retry_root=False
+        idle_count=0
         for attempt in (1,2):
             point=reveal if attempt==1 else None
             if point is None:
@@ -1854,6 +1861,10 @@ class Instagram:
                 raise RuntimeError(str(exc)) from None
             except ScreenError as exc:
                 print(f'Tela | {step} | tentativa {attempt}/2 | {exc}',flush=True)
+                if opening and str(exc)=='tela em movimento':
+                    idle_count+=1
+                    if idle_count==2:
+                        raise OpeningBusy('Abertura do Instagram em movimento.') from None
                 if can_recover and isinstance(exc,MissingRoot):
                     if attempt==2:
                         return self._recover_window(step)
@@ -1865,13 +1876,52 @@ class Instagram:
         b=bounds(node)
         check(b,'Botão fora da tela')
         self.shell(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}')
+    def _open_profile_link(self):
+        check(os.getenv('MODO')=='previa' and os.getenv('AUTORIZAR','NAO')=='NAO'
+              and re.fullmatch('[a-z0-9_][a-z0-9._]{0,29}',self.user),
+              'Perfil direto indisponível. Prévia interrompida.')
+        print('Abertura | tela ainda em movimento. Tentando abrir o perfil no próprio Instagram.',flush=True)
+        cmd=(visao.FOCUS+' && am start -W -a android.intent.action.VIEW '
+             +'-d https://www.instagram.com/'+self.user+'/ -p '+APP+' 2>&1')
+        result=self.shell(cmd)
+        check(re.search(r'(?im)^status:\s*ok\s*$',result)
+              and not re.search('exception|error:|timeout|unable to resolve|permission denial',result,re.I),
+              'Abertura direta não confirmada. Confira o perfil no celular.')
+        time.sleep(3)
+        try:
+            nodes=self._capture(chunked=True,windows=True)
+        except ScreenError as exc:
+            raise RuntimeError('Perfil direto sem leitura segura | '+str(exc)) from None
+        visual_guard(nodes)
+        return nodes
+
+    def _recover_opening(self):
+        print('Abertura | lendo a janela ativa do Instagram sem tocar na tela.',flush=True)
+        try:
+            nodes=self._capture(chunked=True,windows=True)
+        except ScreenError as exc:
+            if str(exc)=='tela em movimento' and os.getenv('MODO')=='previa':
+                return self._open_profile_link()
+            raise RuntimeError('Abertura sem leitura segura | '+str(exc)) from None
+        visual_guard(nodes)
+        if find(nodes,['editar perfil','edit profile']):
+            return nodes
+        tabs=find(nodes,['perfil','profile','seu perfil','your profile'],['profile_tab'])
+        tab=unique(tabs,'aba de perfil na janela ativa')
+        self._focused_tap(center(tab))
+        return self.screen('perfil')
+
     def profile(self):
         self.shell('monkey -p '+APP+' -c android.intent.category.LAUNCHER 1')
-        nodes=self.screen('abertura do Instagram')
-        tabs=find(nodes,['perfil','profile','seu perfil','your profile'],['profile_tab'])
-        if not tabs and visao.enabled(): self._visual_tap('perfil',nodes)
-        else: self.tap(unique(tabs,'aba de perfil'))
-        nodes=self.screen('perfil')
+        try:
+            nodes=self.screen('abertura do Instagram')
+        except OpeningBusy:
+            nodes=self._recover_opening()
+        else:
+            tabs=find(nodes,['perfil','profile','seu perfil','your profile'],['profile_tab'])
+            if not tabs and visao.enabled(): self._visual_tap('perfil',nodes)
+            else: self.tap(unique(tabs,'aba de perfil'))
+            nodes=self.screen('perfil')
         check(find(nodes,['editar perfil','edit profile']),'Perfil próprio não confirmado')
         title=unique(find(nodes,[],['action_bar_title','action_bar_title_text','profile_header_username','action_bar_title_username']),'usuário')
         check(self.user in label(title) or '@'+self.user in label(title),'Conta divergente')
