@@ -1184,8 +1184,9 @@ def _settings_row(nodes,row,button,draft):
     contents=visible_boxes(row.iter('node'))
     labels=sum(bool(cover_words(n)) for n,_ in contents)
     switches=[n for n,_ in contents if n.get('checkable')=='true']
-    special=labels==2 and len(switches)==1 and switches[0] is not row
-    if special:
+    special=labels==2 and (not switches or (len(switches)==1 and switches[0] is not row))
+    switch=None
+    if special and switches:
         switch=switches[0]
         if not contains_control(row,switch):
             return reject('seletor fora da linha')
@@ -1193,7 +1194,7 @@ def _settings_row(nodes,row,button,draft):
         u,v,q,z=bounds(switch)
         if any(u<=cx<q and v<=cy<z for cx,cy in (center(button),center(draft))):
             return reject('seletor no ponto de toque')
-    elif labels!=1 or switches:
+    elif not special and (labels!=1 or switches):
         return reject('rótulos ou seletores ambíguos')
     for n,_ in contents:
         toggle=special and n is switch
@@ -1451,11 +1452,11 @@ def _check_footer_colors(shell,geometry,*,layers=None):
     start=time.monotonic()
     try:
         reply=_native_footer(shell,width,ordered,boxes)
-        # Só a ausência do executor permite a outra leitura. Nunca repita
-        # depois de timeout, acesso negado, foco perdido ou amostras inválidas.
-        if reply=='MPNATIVE':
+        # Uma única alternativa local quando o leitor não conseguiu capturar.
+        # Nunca repetir após recusa, timeout, foco perdido ou cores inválidas.
+        if reply in ('MPNATIVE','MPNOCAP'):
             boxes=None
-            print('Rodapé | executor nativo indisponível. Leitura alternativa limitada.',flush=True)
+            print('Rodapé |',reply,'| conferindo cores via screencap local.',flush=True)
             reply=shell(_footer_command(width,offsets))
     except (ValueError,TypeError,OSError,RuntimeError) as exc:
         return _footer_error(exc)+f' | {time.monotonic()-start:.1f} s'
@@ -1591,7 +1592,7 @@ def share_obstacle(nodes,button,draft,*,shell=None,visual_switch=True):
         if special and not visual_switch:
             return 'outro controle clicável'
         if special:
-            print('Rodapé | linha com seletor. Conferindo Compartilhar azul e Rascunho cinza.',flush=True)
+            print('Rodapé | linha com dois rótulos. Conferindo Compartilhar azul e Rascunho cinza.',flush=True)
         failure=_check_footer_colors(shell,geometry,layers=layers)
         if special and failure:
             print('Rodapé | sem confirmação visual |',failure,flush=True)
