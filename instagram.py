@@ -1545,7 +1545,7 @@ def preview_conflict(nodes,obstacle,button,draft):
 
 
 def share_obstacle(nodes,button,draft,*,shell=None,visual_switch=True):
-    # O caso com seletor exige pixels reais. Não aceitar só a ordem das camadas.
+    # Só passar caixas quando o XML identificar a barra e a lista separadamente.
     """Diagnóstico local, também usado como bloqueio obrigatório antes de publicar."""
     if button.get('enabled')!='true' or draft.get('enabled')!='true':
         return 'botão desativado'
@@ -1567,8 +1567,15 @@ def share_obstacle(nodes,button,draft,*,shell=None,visual_switch=True):
             if result is not None:
                 geometry,verified,special=result
                 common=[n for n in verified if contains_control(n,button) and contains_control(n,draft)]
-                if len(common)==1 and not special:
-                    layers=(bounds(common[0]),bounds(rows[0]))
+                if len(common)==1:
+                    bar=common[0]
+                    # Não usar a ordem do XML como ordem visual. O leitor Android
+                    # revalida os alvos e compara a ordem de desenho dos dois ramos.
+                    if not special or (paired_footer(bar,button,draft)
+                            and all(contains_control(bar,n) for n in verified
+                                    if n is not bar and n.get('clickable')=='true'
+                                    and (contains_control(n,button) or contains_control(n,draft)))):
+                        layers=(bounds(bar),bounds(rows[0]))
     for n,(l,t,r,b) in boxes:
         if not (l<=x<r and t<=y<b) or n in verified: continue
         if n.get('enabled')!='true': return 'elemento desativado'
@@ -1589,10 +1596,24 @@ def share_obstacle(nodes,button,draft,*,shell=None,visual_switch=True):
                 return 'outro controle clicável'
     if geometry is not None:
         print('Rodapé | Rascunho e Compartilhar identificados separadamente.',flush=True)
+        if (special and layers and os.getenv('MODO') in PLAYER_MODES
+                and os.getenv('RODAPE_DIRETO','SIM')=='SIM'):
+            # O par foi validado por _footer_controls e paired_footer. A única
+            # interseção tolerada é a linha da lista identificada em _settings_row.
+            # Nunca ignorar um segundo controle, diálogo ou seletor no ponto.
+            owners=[n for n in verified if bounds(n)==geometry[2][0]
+                    and contains_control(n,button) and n.get('clickable')=='true'
+                    and n.get('enabled')=='true' and n.get('visible-to-user')!='false'
+                    and n.get('package')==APP and cover_words(n)&SHARE_LABELS]
+            if len(owners)==1 and button.get('package')==APP and draft.get('package')==APP:
+                print('Rodapé | Compartilhar identificado no Android | botão',
+                      bounds(owners[0]),'| ponto interno',(x,y),flush=True)
+                return None
         if special and not visual_switch:
             return 'outro controle clicável'
         if special:
-            print('Rodapé | linha com dois rótulos. Conferindo Compartilhar azul e Rascunho cinza.',flush=True)
+            print('Rodapé | linha com dois rótulos |',
+                  'cores ou ordem das camadas' if layers else 'barra comum não confirmada, somente cores',flush=True)
         failure=_check_footer_colors(shell,geometry,layers=layers)
         if special and failure:
             print('Rodapé | sem confirmação visual |',failure,flush=True)
