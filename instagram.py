@@ -1181,15 +1181,30 @@ def _settings_row(nodes,row,button,draft):
     if not any(_is_list(n) and n not in left+right and _reel_options(list(n.iter('node'))) for n in branch[1:]):
         return reject('lista de opções do Reel não confirmada')
     contents=visible_boxes(row.iter('node'))
-    if sum(bool(cover_words(n)) for n,_ in contents)!=1: return reject('rótulo da linha ambíguo')
+    labels=sum(bool(cover_words(n)) for n,_ in contents)
+    switches=[n for n,_ in contents if n.get('checkable')=='true']
+    special=labels==2 and len(switches)==1 and switches[0] is not row
+    if special:
+        switch=switches[0]
+        if not contains_control(row,switch):
+            return reject('seletor fora da linha')
+        # O seletor não pode ocupar o ponto escolhido mesmo com a cor correta.
+        u,v,q,z=bounds(switch)
+        if any(u<=cx<q and v<=cy<z for cx,cy in (center(button),center(draft))):
+            return reject('seletor no ponto de toque')
+    elif labels!=1 or switches:
+        return reject('rótulos ou seletores ambíguos')
     for n,_ in contents:
+        toggle=special and n is switch
         if (n.get('enabled')!='true' or editable(n) or _is_list(n)
-                or any(n.get(a)=='true' for a in ('long-clickable','checkable','password'))
-                or (n is not row and n.get('clickable')=='true')
-                or n.get('class','').endswith('Button')
+                or any(n.get(a)=='true' for a in ('long-clickable','password'))
+                or (not toggle and n is not row and n.get('clickable')=='true')
+                or (n.get('class','').endswith('Button') and not toggle)
                 or COVER_DANGEROUS.search(action_id(n))
                 or any(COVER_DANGEROUS.search(word) for word in cover_words(n))):
             return reject('linha com controle ou ação incompatível')
+    if special and not all(contains_control(row,n) for n,_ in contents if n is not row):
+        return reject('limites da opção não confirmados')
     try:
         a,b,verified=_footer_controls(nodes,left,right)
     except RuntimeError as exc:
@@ -1211,7 +1226,7 @@ def _settings_row(nodes,row,button,draft):
         if n.get('clickable')=='true' or n.get('long-clickable')=='true' or n.get('checkable')=='true':
             if any(l<=x<r and t<=y<bottom for x,y in (center(draft),center(button))):
                 return reject('outro controle sobre o par de botões')
-    return (w,(bounds(a),bounds(draft)),(bounds(b),bounds(button))),verified|{row}
+    return (w,(bounds(a),bounds(draft)),(bounds(b),bounds(button))),verified|({n for n,_ in contents} if special else {row}),special
 
 
 def _footer_samples(width,left,right):
@@ -1527,13 +1542,15 @@ def preview_conflict(nodes,obstacle,button,draft):
         print('Conflito | detalhes indisponíveis',flush=True)
 
 
-def share_obstacle(nodes,button,draft,*,shell=None):
+def share_obstacle(nodes,button,draft,*,shell=None,visual_switch=True):
+    # O caso com seletor exige pixels reais. Não aceitar só a ordem das camadas.
     """Diagnóstico local, também usado como bloqueio obrigatório antes de publicar."""
     if button.get('enabled')!='true' or draft.get('enabled')!='true':
         return 'botão desativado'
     x,y=center(button)
     grouped=False
     geometry=None
+    special=False
     layers=None
     verified=set()
     boxes=visible_boxes(nodes)
@@ -1546,9 +1563,9 @@ def share_obstacle(nodes,button,draft,*,shell=None):
         if len(rows)==1:
             result=_settings_row(nodes,rows[0],button,draft)
             if result is not None:
-                geometry,verified=result
+                geometry,verified,special=result
                 common=[n for n in verified if contains_control(n,button) and contains_control(n,draft)]
-                if len(common)==1:
+                if len(common)==1 and not special:
                     layers=(bounds(common[0]),bounds(rows[0]))
     for n,(l,t,r,b) in boxes:
         if not (l<=x<r and t<=y<b) or n in verified: continue
@@ -1570,7 +1587,18 @@ def share_obstacle(nodes,button,draft,*,shell=None):
                 return 'outro controle clicável'
     if geometry is not None:
         print('Rodapé | Rascunho e Compartilhar identificados separadamente.',flush=True)
-        return _check_footer_colors(shell,geometry,layers=layers)
+        if special and not visual_switch:
+            return 'outro controle clicável'
+        if special:
+            print('Rodapé | linha com seletor. Conferindo Compartilhar azul e Rascunho cinza.',flush=True)
+        failure=_check_footer_colors(shell,geometry,layers=layers)
+        if special and failure:
+            print('Rodapé | sem confirmação visual |',failure,flush=True)
+            if any(tag in failure for tag in ('MPFOCUS','MPCLEAN','MPDENIED','MPTIME')):
+                return failure
+            # Sem cor confirmada, só tentar reposicionar a lista. Nada de ponto alternativo.
+            return 'conferência visual pendente'
+        return failure
     if grouped: print('Rodapé | agrupador comum de Salvar rascunho e Compartilhar identificado.',flush=True)
     return None
 
@@ -1632,20 +1660,90 @@ def _free_share_point(nodes,button,draft):
     return max(options)[-2:],bounds(owner),bounds(button),bounds(draft),tuple(sorted(blocked))
 
 
+def _footer_scroll(nodes,button,draft):
+    """Reconheça a linha da lista que cobre o par. Nunca tocar na própria linha."""
+    left,right=_branch(nodes,draft),_branch(nodes,button)
+    boxes=visible_boxes(nodes)
+    rows=[]
+    for n,(l,t,r,b) in boxes:
+        if (n in left or n in right or n.get('clickable')!='true' or
+                not all(l<=x<r and t<=y<b for x,y in (center(button),center(draft)))):
+            continue
+        rows.append(n)
+    if len(rows)!=1: return None
+    row=rows[0]
+    path=_branch(nodes,row)
+    if (path[-1] is not left[-1] or path[-1] is not right[-1] or
+            row.get('class') not in PLAYER_LAYOUTS or row.get('enabled')!='true'
+            or cover_words(row) or COVER_DANGEROUS.search(action_id(row))):
+        return None
+    contents=visible_boxes(row.iter('node'))
+    if (sum(bool(cover_words(n)) for n,_ in contents)!=2 or
+            not any(n.get('checkable')=='true' for n,_ in contents)): return None
+    lists=[n for n in path[1:] if n not in left+right and _is_list(n)
+           and n.get('enabled')=='true' and bounds(n) and _reel_options(list(n.iter('node')))]
+    if not lists: return None
+    panel=lists[0]
+    l,t,r,b=bounds(panel)
+    top=min(bounds(button)[1],bounds(draft)[1],bounds(row)[1],b)
+    span=top-t
+    if span<450 or r-l<240: return None
+    # Arraste para baixo, afastado do rodapé, dos seletores e dos campos.
+    for pct in (48,54,42,60):
+        y=t+span*pct//100
+        end=y+span*26//100
+        for col in (50,38,62,26):
+            x=l+(r-l)*col//100
+            pad=max(8,(r-l)//45)
+            for n,(x1,y1,x2,y2) in boxes:
+                if not (x1-pad<=x<x2+pad and y1-pad<=end and y2+pad>=y): continue
+                if n is panel: continue
+                if (n.get('checkable')=='true' or editable(n) or n.get('long-clickable')=='true'
+                        or n.get('class','').endswith(('Button','Switch','SeekBar','CheckBox'))
+                        or COVER_DANGEROUS.search(action_id(n)) or
+                        (n.get('clickable')=='true' and (n.get('class') not in PLAYER_LAYOUTS
+                         or not contains_control(panel,n) or cover_words(n)))):
+                    break
+            else:
+                return (x,y,end,bounds(row),bounds(button),bounds(draft),bounds(panel))
+    return None
+
+
+def _move_footer_list(app,plan):
+    x,y,end=plan[:3]
+    app.footer_moved=True
+    print('Rodapé | deslocando a lista uma vez antes de conferir os botões.',flush=True)
+    check(app.shell(f'{visao.FOCUS} && input swipe {x} {y} {x} {end} 360 && echo MPROLL')=='MPROLL',
+          'Rodapé | gesto sem confirmação. Compartilhar bloqueado.')
+    time.sleep(1)
+
+
 def _read_share_point(app,nodes,caption):
     """Até três releituras antes da reserva. Nunca repetir o gesto de envio."""
-    previous=None
+    previous=plan=None
+    inspect_colors=True
     for attempt in range(4):
         button,draft=completed_reel(nodes,caption,cover_confirmed=app.cover_confirmed)
-        reason=share_obstacle(nodes,button,draft,shell=app.shell if app.cover_confirmed else None)
+        reason=share_obstacle(nodes,button,draft,shell=app.shell if app.cover_confirmed else None,visual_switch=inspect_colors)
         if not reason: return center(button)
-        if reason!='outro controle clicável' or not app.cover_confirmed:
+        if reason=='conferência visual pendente':
+            inspect_colors=False
+            if getattr(app,'footer_moved',False) is True:
+                raise RuntimeError('Compartilhar bloqueado. Rodapé sem confirmação visual após rolagem.')
+        if reason not in ('outro controle clicável','conferência visual pendente') or not app.cover_confirmed:
             raise RuntimeError('Compartilhar bloqueado. '+reason.capitalize()+'.')
-        candidate=_free_share_point(nodes,button,draft)
+        candidate=_free_share_point(nodes,button,draft) if inspect_colors else None
         if candidate is not None and candidate==previous:
             print('Compartilhar | ponto livre confirmado em duas leituras',candidate[0],flush=True)
             return candidate[0]
         previous=candidate
+        move=None
+        if candidate is None and attempt<3 and getattr(app,'footer_moved',False) is not True:
+            move=_footer_scroll(nodes,button,draft)
+            if move is not None and move==plan:
+                _move_footer_list(app,move)
+                inspect_colors=True
+        plan=move
         if attempt<3:
             print('Compartilhar | nova leitura',attempt+1,'/3 |',
                   'conferindo área livre' if candidate else 'sem ponto seguro',flush=True)
@@ -1828,6 +1926,7 @@ class Instagram:
         self.ready_caption=None
         self.cover_confirmed=False
         self.preview_warning=False
+        self.footer_moved=False
         self.last_form=None
         self.paste_caption=None
     def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False,
@@ -2496,6 +2595,7 @@ class Instagram:
         self.ready_caption=None
         self.cover_confirmed=False
         self.preview_warning=False
+        self.footer_moved=False
         visao.validate_navigation()
         live=os.getenv('MODO')==REEL_MODE
         if live:
@@ -2525,6 +2625,18 @@ class Instagram:
                     footer=completed_reel(nodes,caption,cover_confirmed=self.cover_confirmed)
                     # Apenas informe o impedimento. A prévia nunca prepara o gesto final.
                     reason=share_obstacle(nodes,*footer,shell=self.shell)
+                    if reason in ('outro controle clicável','conferência visual pendente') and self.cover_confirmed:
+                        plan=_footer_scroll(nodes,*footer)
+                        if plan:
+                            time.sleep(1)
+                            nodes=self.screen('retorno da legenda')
+                            footer=completed_reel(nodes,caption,cover_confirmed=True)
+                            if plan==_footer_scroll(nodes,*footer):
+                                _move_footer_list(self,plan)
+                                nodes=self.screen('retorno da legenda')
+                                footer=completed_reel(nodes,caption,cover_confirmed=True)
+                            reason=share_obstacle(nodes,*footer,shell=self.shell)
+                            if not reason: print('Prévia | rodapé livre. Nenhuma publicação.',flush=True)
                     if reason:
                         self.preview_warning=True
                         print('Prévia | Compartilhar indisponível |',reason,flush=True)
