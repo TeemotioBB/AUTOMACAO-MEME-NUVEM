@@ -1,3 +1,4 @@
+from services import phase
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -118,7 +119,9 @@ def run(db,drive,phone,mode,day,*,selected=None):
     fast=os.getenv('OTIMIZAR')=='SIM' and (automatic or selected is not None)
     # O executor fica fora da sessão para uma falha na colagem não atrasar o desligamento.
     with ExitStack() as workers, phone.session(), ExitStack() as inputs:
+        phase('Preparação da mídia')
         def probe():
+            phase('Conferência de cópia no celular')
             if automatic:
                 return phone.auto_copy(f['md5Checksum'])
             check(mode==REEL_MODE and name==auto_mp4(f['md5Checksum']),'MP4 da agenda divergente')
@@ -131,20 +134,27 @@ def run(db,drive,phone,mode,day,*,selected=None):
                 # Só o GET do Drive roda em paralelo. O Android permanece sequencial.
                 pool=workers.enter_context(ThreadPoolExecutor(max_workers=1))
                 download=pool.submit(drive.download,f)
+        phase('Preparação da entrada de texto')
         paste=inputs.enter_context(colar.session(phone.shell if jar else None,jar,caption))
         if automatic or selected is not None:
             if not fast:
                 uri=probe()
             if uri is None:
+                phase('Download do Drive ou espera restante')
                 video=download.result() if download is not None else drive.download(f)
+                phase('Envio temporário do MP4')
                 phone.stage(video,name)
+                phase('Transferência e verificação do MP4')
                 uri=phone.transfer(video,name,f['md5Checksum'])
             check(uri==DOCUMENT_BASE+name,'AUTO | Documento diferente do MP4 da fila. Instagram não acionado.')
             print('AUTO | MP4 verificado em Downloads.',name,flush=True)
         elif reuse:
+            phase('Conferência de cópia no celular')
             uri=phone.reuse(name,f['md5Checksum'])
         else:
+            phase('Envio temporário do MP4')
             phone.stage(video,name)
+            phase('Transferência e verificação do MP4')
             uri=phone.transfer(video,name,f['md5Checksum'])
         document=is_video_document(uri)
         if mode==REEL_MODE:
@@ -156,6 +166,7 @@ def run(db,drive,phone,mode,day,*,selected=None):
         if cover:
             cover_name=name.replace('.mp4','.png')
             digest=hashlib.md5(cover).hexdigest()
+            phase('Transferência da capa')
             phone.stage(cover,cover_name)
             cover_uri=phone.transfer(cover,cover_name,digest)
         if document:
@@ -163,6 +174,7 @@ def run(db,drive,phone,mode,day,*,selected=None):
         else:
             print('Galeria confirmada')
         if mode=='galeria': return
+        phase('Abertura do Instagram e perfil')
         app=Instagram(phone,user,auto_name=name) if automatic else Instagram(phone,user)
         if paste is not None: app.paste_caption=paste
         print('Tempo até abrir Instagram | %.1f s' % (time.monotonic()-started),flush=True)
@@ -182,11 +194,13 @@ def run(db,drive,phone,mode,day,*,selected=None):
                 db.execute("INSERT INTO fila VALUES (?,?,?,?,'incerto')",(day,f['id'],f['md5Checksum'],marker))
                 db.commit()
                 print('Publicação | referência',marker,'| conferir manualmente.' if selected else '| incerto até confirmar no perfil.',flush=True)
+            phase('Validação final do envio')
             app.share_reel(caption,before_share)
             if selected is not None:
                 state('toque_recebido')
                 print('Tempo até Compartilhar desde início da sessão | %.1f s' % (time.monotonic()-started),flush=True)
                 print('Toque executado. Publicação não verificada.',flush=True)
+                phase('Espera após compartilhar')
                 time.sleep(30)
                 return
         else:
@@ -196,10 +210,12 @@ def run(db,drive,phone,mode,day,*,selected=None):
             app.tap(button)
         if paste_mode=='EXATA':
             # Uma legenda reutilizada não distingue o Reel novo de um antigo.
+            phase('Espera após compartilhar')
             time.sleep(30)
             print('Publicação | sem código público, estado incerto. Confira o perfil e revise a fila.'
                   ' Não repita o envio.',flush=True)
             return
+        phase('Verificação no perfil')
         app.confirm(marker)
         state('confirmado')
         if os.getenv('LIMPAR')=='SIM':

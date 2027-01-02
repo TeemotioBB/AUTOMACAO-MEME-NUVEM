@@ -2,6 +2,7 @@
 import base64, gzip, io, os, re, secrets, time, unicodedata, zlib
 import xml.etree.ElementTree as ET
 import visao
+from services import phase, measured_screen
 from services import (check, is_video_document, ScreenAdvisor, DOCUMENT_BASE, REEL_MODE,
                       PLAYER_MODES, reel_authorization, auto_preview)
 
@@ -1989,6 +1990,7 @@ class Instagram:
         print(f'Tela | {step} | leitura recuperada | elementos',len(nodes),flush=True)
         return nodes
 
+    @measured_screen
     def screen(self,step='Instagram',allow_resolver=False,player=False,reveal=None,downloads=False):
         self.last_form=None
         nodes=self._read_screen(step,allow_resolver,player,reveal,downloads)
@@ -2099,6 +2101,34 @@ class Instagram:
         else:
             self.tap(node)
 
+    def _pick_recent(self,first):
+        """Revalidar apenas quando o Android confirmou que nem chamou input tap."""
+        if os.getenv('VIA_DOWNLOADS')!='SIM' and os.getenv('MODO')!=REEL_MODE:
+            return self._cover_tap(first)
+        def key(node):
+            return (bounds(node),node.get('class'),player_id(node),tuple(label(node)))
+        initial=key(first)
+        for attempt in range(2):
+            x,y=center(first)
+            cmd=(f'{visao.FOCUS} && ready=1 || ready=0; if test "$ready" = 1; then '
+                 f'if input tap {x:d} {y:d}; then echo MPVISOK; else echo MPPHOTOERR; fi; '
+                 'else echo MPPHOTOSKIP; fi')
+            result=self.shell(cmd)
+            if result=='MPVISOK': return
+            if result=='MPPHOTOERR':
+                raise RuntimeError('Capa | Android indicou erro no toque da foto. Sem repetição.')
+            check(result=='MPPHOTOSKIP',
+                  'Capa | toque da foto sem confirmação. Estado incerto. Sem repetição.')
+            check(attempt==0,'Capa | foco do Instagram não confirmado duas vezes. Nenhum toque na foto.')
+            print('Capa | foco não confirmado antes do toque. Relendo Recentes em 2 segundos.',flush=True)
+            time.sleep(2)
+            nodes=self.screen('rolo da câmera')
+            visual_guard(nodes)
+            check(cover_state(nodes)=='recentes','Capa | álbum mudou. Nenhum toque na foto.')
+            first=first_recent_photo(nodes)
+            check(key(first)==initial,'Capa | primeira miniatura mudou. Nenhum toque na foto.')
+            print('Capa | primeira miniatura reconferida. Verificando foco novamente.',flush=True)
+
     def _open_roll(self,nodes,caption,*,before_text=False):
         visual_guard(nodes)
         choices=cover_find(nodes,EDIT_COVER)
@@ -2164,21 +2194,24 @@ class Instagram:
 
     def cover(self,nodes,name,caption=None,*,before_text=False):
         live=os.getenv('MODO')==REEL_MODE
+        phase('Capa - abrir galeria')
         nodes=self._open_roll(nodes,caption,before_text=before_text)
         visual_guard(nodes)
         if name==FIRST_RECENT:
             check(os.getenv('MODO') in PLAYER_MODES,'Primeira foto exige o fluxo autorizado')
             check(cover_state(nodes)=='recentes','Capa | Álbum Recentes não confirmado. Nenhuma foto escolhida.')
+            phase('Capa - selecionar foto')
             print('Capa | Recentes confirmado. Conferindo a primeira foto.',flush=True)
             try: first=first_recent_photo(nodes)
             except RuntimeError as exc:
                 if not visao.enabled() or not str(exc).startswith('Primeira miniatura de Recentes não identificada'): raise
                 self._visual_tap('primeira',nodes)
-            else: self._cover_tap(first)
+            else: self._pick_recent(first)
             print('Capa | primeira miniatura de Recentes selecionada.',flush=True)
         else:
             targets=[n for n in nodes if any(name in t for t in label(n))]
             self.tap(unique(targets,'nome da capa na galeria'))
+        phase('Capa - confirmar e voltar')
         nodes=self.screen('seleção da capa')
         visual_guard(nodes)
         if find(nodes,REEL_TITLES) and find(nodes,EDIT_COVER):
@@ -2575,9 +2608,11 @@ class Instagram:
         field=blank_reel(nodes,caption)
         self.cover_confirmed=True
         print('Capa | retorno a Novo reel confirmado. Abrindo a legenda.',flush=True)
+        phase('Legenda - preencher')
         self._type_caption(caption,original=field)
         # O título pode continuar Novo reel com o teclado aberto. Voltar aqui
         # poderia remover o visto antes de o Instagram confirmar o texto.
+        phase('Legenda - conferir e voltar')
         nodes=self.screen('visto da legenda')
         done=caption_done(nodes,caption,allow_inline=True)
         self._focused_tap(center(done))
@@ -2612,12 +2647,15 @@ class Instagram:
         print("Instagram | conferindo perfil.",flush=True)
         self.profile()
         print("Instagram | perfil conferido. Abrindo o vídeo.",flush=True)
+        phase('Abrir vídeo, player e editor do Reel')
         nodes,reel=self._open_video(uri,caption)
         if cover_name==FIRST_RECENT and cover_first():
             check(reel and (self.paste_caption is not None or TYPEABLE_CAPTION.fullmatch(caption)),
                   'Confira o formato Reel e a legenda.')
             try:
+                phase('Capa - conferir formulário')
                 nodes=self._prepare_cover_first(nodes,caption)
+                phase('Rodapé - conferir botões')
                 if live:
                     _read_share_point(self,nodes,caption)
                     self.ready_caption=caption
@@ -2718,6 +2756,7 @@ class Instagram:
         except RuntimeError:
             layout_report('conferência final de Novo reel',self.last_form[1] if self.last_form else nodes)
             raise
+        phase('Reserva e toque em Compartilhar')
         before_share()
         self._focused_tap(point)
         print('Instagram | Compartilhar acionado uma vez. Conferindo no perfil.',flush=True)

@@ -4,6 +4,76 @@ from urllib.parse import urlencode
 from urllib.parse import urlsplit
 from contextlib import contextmanager
 
+from contextvars import ContextVar
+from functools import wraps
+
+_clock=ContextVar('phonegrid_clock',default=None)
+
+
+class _Timeline:
+    """Tempos consecutivos no processo local. Não consulta o Android."""
+    def __init__(self):
+        self.start=self.last=time.perf_counter()
+        self.phase='Consulta inicial'
+        self.totals={}
+        self.reads=[]
+        self.failed=None
+
+    def mark(self,name):
+        now=time.perf_counter()
+        self.totals[self.phase]=self.totals.get(self.phase,0.0)+(now-self.last)
+        self.phase=name
+        self.last=now
+
+    def report(self,failed):
+        end_phase=self.phase
+        self.mark(None)
+        rows=sorted(self.totals.items(),key=lambda entry:-entry[1])
+        lines=[f'TEMPO | {label} | {seconds:.2f} s' for label,seconds in rows]
+        if self.reads:
+            slow=max(self.reads,key=lambda item:item[1])
+            lines.append(f'TEMPO | Leituras de tela ({len(self.reads)}), já incluídas nas etapas | '
+                         f'{sum(x[1] for x in self.reads):.2f} s | mais lenta em {slow[0]} ({slow[1]:.2f} s)')
+        if failed:
+            lines.append('TEMPO | interrupção em '+(self.failed or end_phase))
+        lines.append(f'TEMPO | total da sessão | {self.last-self.start:.2f} s')
+        print(chr(10).join(lines),flush=True)
+
+
+def phase(name):
+    timer=_clock.get()
+    if timer is not None: timer.mark(name)
+
+
+def measured_session(func):
+    @contextmanager
+    @wraps(func)
+    def run(self):
+        timer=_Timeline()
+        token=_clock.set(timer)
+        failed=True
+        try:
+            with func(self):
+                yield
+            failed=False
+        finally:
+            _clock.reset(token)
+            try: timer.report(failed)
+            except Exception: pass  # Falha no log nunca muda o resultado da sessão.
+    return run
+
+
+def measured_screen(func):
+    @wraps(func)
+    def read(*args,**kwargs):
+        timer=_clock.get()
+        if timer is None: return func(*args,**kwargs)
+        start=time.perf_counter()
+        try: return func(*args,**kwargs)
+        finally: timer.reads.append((timer.phase,time.perf_counter()-start))
+    return read
+
+
 def env(key):
     v=os.getenv(key,'').strip()
     if not v: raise RuntimeError('Falta configurar '+key)
@@ -218,10 +288,12 @@ class Phone:
         return r.get('data')
     def shell(self,cmd):
         return (self.call('exeCommand',command=cmd) or '').strip()
+    @measured_session
     @contextmanager
     def session(self):
         attempts = 2 if os.getenv('MODO') == REEL_MODE else 1
         for attempt in range(1, attempts + 1):
+            phase('Consulta inicial')
             info = self.call('info')
             check(str(info.get('envStatus')) == '2',
                   'Celular ocupado ou estado desconhecido. Esperado envStatus 2')
@@ -229,6 +301,7 @@ class Phone:
             retry = False
             print(f'PhoneGrid | Inicialização {attempt}/{attempts}', flush=True)
             try:
+                phase('Inicialização do Android')
                 self.call('powerOn')
                 for _ in range(20):
                     time.sleep(4)
@@ -245,9 +318,14 @@ class Phone:
                     continue
                 # Uma vez entregue a sessão, nunca repetir a publicação.
                 print('PhoneGrid | Android pronto', flush=True)
+                phase('Preparação da mídia')
                 yield
                 return
+            except BaseException:
+                _clock.get().failed=_clock.get().phase
+                raise
             finally:
+                phase('Desligamento e confirmação')
                 for i in range(3):
                     try:
                         self.call('powerOff')
@@ -261,6 +339,7 @@ class Phone:
                     if retry:
                         check(confirmed, 'Desligamento não confirmado. Nova tentativa cancelada.')
                         print('PhoneGrid | Nova tentativa em 10 segundos.', flush=True)
+                        phase('Intervalo antes de religar')
                         time.sleep(10)
                 print("Tempo entre pedido de início e verificação final (s)",round(time.monotonic()-started,1))
     def confirm_off(self):
