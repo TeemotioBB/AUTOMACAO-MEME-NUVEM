@@ -1167,8 +1167,7 @@ def _footer_controls(nodes,left,right):
 def _settings_row(nodes,row,button,draft):
     """Só investigue uma linha da lista de opções que cruza os DOIS botões fixos."""
     def reject(reason):
-        if os.getenv('MODO')=='previa':
-            print('Conflito | verificação do rodapé |',reason,flush=True)
+        print('Conflito | verificação do rodapé |',reason,flush=True)
         return None
     left,right=_branch(nodes,draft),_branch(nodes,button)
     branch=_branch(nodes,row)
@@ -1567,8 +1566,7 @@ def share_obstacle(nodes,button,draft,*,shell=None):
             # O texto pode estar dentro do botão. Um irmão sobreposto não é seu pai.
             if not (contains_control(n,button) and not contains_control(n,draft)
                     and (words or re.search(r'(?:^|_)(?:share|publish|post)(?:_button)?$',player_id(n),re.I))):
-                if os.getenv('MODO')=='previa':
-                    preview_conflict(nodes,n,button,draft)
+                preview_conflict(nodes,n,button,draft)
                 return 'outro controle clicável'
     if geometry is not None:
         print('Rodapé | Rascunho e Compartilhar identificados separadamente.',flush=True)
@@ -1590,6 +1588,74 @@ def share_target(nodes,caption,*,cover_confirmed=False,shell=None):
     reason=share_obstacle(nodes,button,draft,shell=shell if cover_confirmed else None)
     if reason: raise RuntimeError('Compartilhar bloqueado. '+reason.capitalize()+'.')
     return center(button)
+
+
+def _free_share_point(nodes,button,draft):
+    """Só considere áreas internas de um botão confirmado pela árvore do Android."""
+    try:
+        left,right=_branch(nodes,draft),_branch(nodes,button)
+        _,owner,verified=_footer_controls(nodes,left,right)
+    except RuntimeError as exc:
+        print('Conflito | botão não confirmado |',str(exc),flush=True)
+        return None
+    l,t,r,b=bounds(owner)
+    w,h=r-l,b-t
+    if h<32 or w<h or w>6*h or left[-1] is not right[-1]:
+        return None
+    margin=max(5,h//8)
+    blocked=[]
+    for n,box in visible_boxes(nodes):
+        if n is button or n in verified or passive_layout(n,button,draft):
+            continue
+        x1,y1,x2,y2=box
+        if x2<=l or x1>=r or y2<=t or y1>=b: continue
+        if (editable(n) or n.get('checkable')=='true' or n.get('long-clickable')=='true'
+                or n.get('class','').endswith('Button') or cover_words(n)
+                or n.get('enabled')!='true' or COVER_DANGEROUS.search(action_id(n))
+                or re.search(r'draft|discard|delete|cancel|remove|close|send|back_button',player_id(n),re.I)):
+            return None
+        if n.get('clickable')=='true':
+            if n in right or contains_control(owner,n): return None
+            blocked.append(box)
+    if not blocked: return None
+    # Amostras internas, com folga até a borda e qualquer área concorrente.
+    options=[]
+    for i in range(2,15):
+        for j in range(2,7):
+            x,y=l+w*i//16,t+h*j//8
+            gap=min(x-l,r-1-x,y-t,b-1-y)
+            for a,c,d,e in blocked:
+                gap=min(gap,max(a-x,x-d+1,c-y,y-e+1))
+            if gap>=margin:
+                options.append((gap,-abs(x-(l+r)//2),-abs(y-(t+b)//2),x,y))
+    if not options: return None
+    return max(options)[-2:],bounds(owner),bounds(button),bounds(draft),tuple(sorted(blocked))
+
+
+def _read_share_point(app,nodes,caption):
+    """Até três releituras antes da reserva. Nunca repetir o gesto de envio."""
+    previous=None
+    for attempt in range(4):
+        button,draft=completed_reel(nodes,caption,cover_confirmed=app.cover_confirmed)
+        reason=share_obstacle(nodes,button,draft,shell=app.shell if app.cover_confirmed else None)
+        if not reason: return center(button)
+        if reason!='outro controle clicável' or not app.cover_confirmed:
+            raise RuntimeError('Compartilhar bloqueado. '+reason.capitalize()+'.')
+        candidate=_free_share_point(nodes,button,draft)
+        if candidate is not None and candidate==previous:
+            print('Compartilhar | ponto livre confirmado em duas leituras',candidate[0],flush=True)
+            return candidate[0]
+        previous=candidate
+        if attempt<3:
+            print('Compartilhar | nova leitura',attempt+1,'/3 |',
+                  'conferindo área livre' if candidate else 'sem ponto seguro',flush=True)
+            time.sleep(1)
+            try:
+                nodes=app.screen('releitura do rodapé')
+            except Exception as exc:
+                raise RuntimeError('Compartilhar bloqueado. Falha na releitura do rodapé: '
+                                   +type(exc).__name__) from exc
+    raise RuntimeError('Compartilhar bloqueado. Outro controle clicável. Sem ponto seguro estável.')
 
 
 def blank_reel(nodes,caption):
@@ -2453,7 +2519,7 @@ class Instagram:
             try:
                 nodes=self._prepare_cover_first(nodes,caption)
                 if live:
-                    share_target(nodes,caption,cover_confirmed=self.cover_confirmed,shell=self.shell)
+                    _read_share_point(self,nodes,caption)
                     self.ready_caption=caption
                 else:
                     footer=completed_reel(nodes,caption,cover_confirmed=self.cover_confirmed)
@@ -2536,9 +2602,9 @@ class Instagram:
         check(not cover_first() or self.cover_confirmed,'Capa sem confirmação nesta sessão.')
         nodes=self.screen('conferência final de Novo reel')
         try:
-            point=share_target(nodes,caption,cover_confirmed=self.cover_confirmed,shell=self.shell)
+            point=_read_share_point(self,nodes,caption)
         except RuntimeError:
-            layout_report('conferência final de Novo reel',nodes)
+            layout_report('conferência final de Novo reel',self.last_form[1] if self.last_form else nodes)
             raise
         before_share()
         self._focused_tap(point)
