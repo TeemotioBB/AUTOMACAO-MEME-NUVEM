@@ -529,9 +529,13 @@ def cover_done(nodes):
 MAX_XML=1024*1024
 BLOCK=672
 MAX_BLOCKS=16
+FAST_BLOCK=6*BLOCK
 
 class ScreenError(Exception):
     """Mensagem controlada, sem o XML ou a saída bruta do aparelho."""
+
+class _ShortTransfer(ScreenError):
+    pass
 
 class PlayerBlocked(ScreenError):
     """O comando de revelar os controles não pôde ser confirmado."""
@@ -581,7 +585,7 @@ def reveal_player(x,y):
             f'input tap {x:d} {y:d} || {{ echo MPERR:TAP; exit 0; }}; '
             'sleep 0.2; input keyevent KEYCODE_MEDIA_PAUSE || true; ')
 
-def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False):
+def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False,block=BLOCK):
     option='--windows ' if windows else '--compressed ' if chunked and not detailed else ''
     cleanup='rm -f "$f"' if chunked else 'rm -f "$f" "$f.bin"'
     if windows: cleanup+=' "$f.ig"'
@@ -590,10 +594,10 @@ def capture_command(path,chunked,detailed=False,*,windows=False,guarded=False):
     before=('ig || { sleep 2; ig || { echo MPERR:NOTIG; exit 0; }; }; ' if define else '')
     after=('ig || { echo MPERR:CHANGED; exit 0; }; ' if define else '')
     filtered=windows_filter() if windows else ''
-    send=f'head -c {BLOCK} "$f.bin"' if chunked else 'cat "$f.bin"'
+    send=f'head -c {block} "$f.bin"' if chunked else 'cat "$f.bin"'
     end='echo :MPEND'
     if chunked and not windows and os.getenv('OTIMIZAR')=='SIM':
-        end=f'if [ "$(wc -c < "$f.bin")" -le {BLOCK} ] && rm -f "$f.bin"; then echo :MPDEL; else echo :MPEND; fi'
+        end=f'if [ "$(wc -c < "$f.bin")" -le {block} ] && rm -f "$f.bin"; then echo :MPDEL; else echo :MPEND; fi'
     # Alguns clientes de exeCommand só aceitam comandos em uma linha.
     return (
         f'umask 077; f={path}; trap \'{cleanup}\' EXIT; '
@@ -1941,6 +1945,7 @@ def visual_point(stage,reading,nodes,caption=None,confirm_advance=None):
 
 class Instagram:
     def __init__(self,phone,user,*,auto_name=None):
+        self._fast_disabled=False
         self.shell=phone.shell
         self.user=user
         self.auto_name=auto_name
@@ -1954,40 +1959,72 @@ class Instagram:
         self.paste_caption=None
     def _capture(self,chunked,allow_resolver=False,player=False,reveal=None,downloads=False,detail=False,
                  *,guarded=False,windows=False):
+        # O modo rápido altera só o transporte. Caminhos com gestos, janelas
+        # especiais ou recuperação de foco continuam integralmente no padrão.
+        fast=(os.getenv('LEITURA_RAPIDA')=='SIM' and not self._fast_disabled
+              and chunked and not windows and not guarded and reveal is None)
+        args=(chunked,allow_resolver,player,reveal,downloads,detail,guarded,windows)
+        if fast:
+            try:
+                return self._transfer_screen(*args,FAST_BLOCK)
+            except _ShortTransfer:
+                self._fast_disabled=True
+                print('Leitura rápida | resposta incompleta. Voltando ao padrão nesta sessão.',flush=True)
+                # Refaça somente a leitura, com um arquivo novo e sem misturar blocos.
+        return self._transfer_screen(*args,BLOCK)
+
+    def _transfer_screen(self,chunked,allow_resolver,player,reveal,downloads,detail,guarded,windows,block):
         path='/data/local/tmp/meme_'+secrets.token_hex(8)+'.xml'
         inline=chunked and not windows and os.getenv('OTIMIZAR')=='SIM'
         cleaned=False
         def read_block(cmd,index):
             nonlocal cleaned
-            raw=self.shell(cmd)
+            try:
+                raw=self.shell(cmd)
+            except (OSError,RuntimeError) as exc:
+                if block>BLOCK: self._fast_disabled=True
+                raise
+            # Erros explícitos do Android seguem as regras normais de foco e permissão.
+            if block>BLOCK and (not raw or 'MPERR:' not in raw):
+                if not raw or not raw.rstrip().endswith((':MPDEL',':MPEND')):
+                    raise _ShortTransfer('resposta grande cortada ou ausente')
             # Mesmo tamanho de resposta. Só dispense a limpeza extra com confirmação.
             if inline and raw and raw.rstrip().endswith(':MPDEL'):
                 cleaned=True
                 raw=raw.rstrip()[:-6]+':MPEND'
-            return unpack_block(raw,index)
+            try:
+                return unpack_block(raw,index)
+            except ScreenError as exc:
+                if block>BLOCK and 'MPERR:' not in raw:
+                    raise _ShortTransfer('bloco de transporte inválido') from exc
+                raise
         try:
             cmd=capture_command(path,chunked,detailed=downloads or player or reveal is not None or detail,
-                                guarded=guarded,windows=windows)
+                                guarded=guarded,windows=windows,block=block)
             if player and reveal is not None: cmd=reveal_player(*reveal)+cmd
             fmt,size,data=read_block(cmd,0)
             if not 0<size<=MAX_XML: raise ScreenError('tamanho de captura inválido')
             if chunked:
                 if size>BLOCK*MAX_BLOCKS: raise ScreenError('captura acima do limite de blocos')
                 parts=[data]
-                if len(data)!=min(size,BLOCK): raise ScreenError('primeiro bloco incompleto')
-                for index in range(1,(size+BLOCK-1)//BLOCK):
+                if len(data)!=min(size,block): raise _ShortTransfer('primeiro bloco incompleto')
+                for index in range(1,(size+block-1)//block):
                     cmd=(f'echo MPUI:{fmt}:{size}:{index}:; '
-                         f'dd if={path}.bin bs={BLOCK} skip={index} count=1 2>/dev/null | base64; '
+                         f'dd if={path}.bin bs={block} skip={index} count=1 2>/dev/null | base64; '
                          'echo :MPEND')
-                    if inline and (index+1)*BLOCK>=size:
+                    if inline and (index+1)*block>=size:
                         cmd=cmd.removesuffix('echo :MPEND')+f'if rm -f {path}.bin; then echo :MPDEL; else echo :MPEND; fi'
                     code,total,part=read_block(cmd,index)
-                    if code!=fmt or total!=size or len(part)!=min(BLOCK,size-index*BLOCK):
-                        raise ScreenError('bloco de tela incompleto ou divergente')
+                    if code!=fmt or total!=size or len(part)!=min(block,size-index*block):
+                        raise _ShortTransfer('bloco de tela incompleto ou divergente')
                     parts.append(part)
                 data=b''.join(parts)
             if len(data)!=size: raise ScreenError('captura incompleta')
-            return parse_screen(fmt,data,allow_resolver,player,downloads,windows=windows)
+            nodes=parse_screen(fmt,data,allow_resolver,player,downloads,windows=windows)
+            if block>BLOCK:
+                print('Leitura rápida |',size,'bytes | blocos',len(parts),
+                      '| padrão',(size+BLOCK-1)//BLOCK,flush=True)
+            return nodes
         except (OSError,RuntimeError):
             raise ScreenError('falha de comunicação com exeCommand') from None
         finally:
