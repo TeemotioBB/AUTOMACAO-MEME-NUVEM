@@ -220,38 +220,59 @@ class Phone:
         return (self.call('exeCommand',command=cmd) or '').strip()
     @contextmanager
     def session(self):
-        info=self.call('info')
-        check(str(info.get('envStatus'))=='2','Celular ocupado ou estado desconhecido. Esperado envStatus 2')
-        started=time.monotonic()
-        try:
-            self.call('powerOn')
-            for _ in range(20):
-                time.sleep(4)
-                try:
-                    if self.shell('getprop sys.boot_completed')=='1': break
-                except (RuntimeError,OSError): pass
-            else: raise RuntimeError('Android indisponível')
-            yield
-        finally:
-            for i in range(3):
-                try:
-                    self.call('powerOff')
-                    print('Desligamento solicitado ao PhoneGrid.')
-                    break
-                except Exception:
-                    if i==2: raise RuntimeError('URGENTE confira o desligamento no PhoneGrid')
-                    time.sleep(2)
-            if os.getenv("MODO") in ("galeria","previa","publicar",REEL_MODE): self.confirm_off()
-            print("Tempo entre pedido de início e verificação final (s)",round(time.monotonic()-started,1))
+        attempts = 2 if os.getenv('MODO') == REEL_MODE else 1
+        for attempt in range(1, attempts + 1):
+            info = self.call('info')
+            check(str(info.get('envStatus')) == '2',
+                  'Celular ocupado ou estado desconhecido. Esperado envStatus 2')
+            started = time.monotonic()
+            retry = False
+            print(f'PhoneGrid | Inicialização {attempt}/{attempts}', flush=True)
+            try:
+                self.call('powerOn')
+                for _ in range(20):
+                    time.sleep(4)
+                    try:
+                        if self.shell('getprop sys.boot_completed') == '1':
+                            break
+                    except (RuntimeError, OSError):
+                        pass
+                else:
+                    if attempt == attempts:
+                        raise RuntimeError(f'Android indisponível após {attempts} tentativa(s)')
+                    print('Android indisponível. Desligando antes de tentar novamente.', flush=True)
+                    retry = True
+                    continue
+                # Uma vez entregue a sessão, nunca repetir a publicação.
+                print('PhoneGrid | Android pronto', flush=True)
+                yield
+                return
+            finally:
+                for i in range(3):
+                    try:
+                        self.call('powerOff')
+                        print('Desligamento solicitado ao PhoneGrid.')
+                        break
+                    except Exception:
+                        if i==2: raise RuntimeError('URGENTE confira o desligamento no PhoneGrid')
+                        time.sleep(2)
+                if retry or os.getenv("MODO") in ("galeria","previa","publicar",REEL_MODE):
+                    confirmed = self.confirm_off()
+                    if retry:
+                        check(confirmed, 'Desligamento não confirmado. Nova tentativa cancelada.')
+                        print('PhoneGrid | Nova tentativa em 10 segundos.', flush=True)
+                        time.sleep(10)
+                print("Tempo entre pedido de início e verificação final (s)",round(time.monotonic()-started,1))
     def confirm_off(self):
         for _ in range(5):
             time.sleep(2)
             try:
                 if str(self.call('info').get('envStatus'))=='2':
                     print('Desligamento confirmado. envStatus 2')
-                    break
+                    return True
             except Exception: pass
-        else: print('ATENÇÃO desligamento não confirmado. Confira agora no PhoneGrid.')
+        print('ATENÇÃO desligamento não confirmado. Confira agora no PhoneGrid.')
+        return False
     def stage(self,video,name):
         check(re.fullmatch(r'meme_[a-f0-9]{16}\.(mp4|png)',name),'Nome inválido')
         print('Android pronto. Solicitando URL temporária ao PhoneGrid.')
